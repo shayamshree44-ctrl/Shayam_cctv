@@ -1,5 +1,5 @@
 name: shyam_cctv
-description: ShyamCCTV App with Local Recording and Live View
+description: ShyamCCTV App with Local Recording and Motion Sensor Option
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -25,4 +25,3 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
-
