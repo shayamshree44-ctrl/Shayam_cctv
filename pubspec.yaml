@@ -1,5 +1,5 @@
 name: shyam_cctv
-description: ShyamCCTV App with Local Recording and Motion Sensor Option
+description: ShyamCCTV App with Local Recording, Motion Sensor and Playback
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -13,6 +13,7 @@ dependencies:
   path_provider: ^2.1.2
   permission_handler: ^11.3.0
   wakelock_plus: ^1.1.4
+  video_player: ^2.8.6
 
 dev_dependencies:
   flutter_launcher_icons: ^0.13.1
@@ -25,3 +26,4 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+
