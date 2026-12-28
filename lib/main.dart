@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
@@ -7,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:video_player/video_player.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 List<CameraDescription> cameras = [];
 
@@ -46,30 +49,27 @@ class HomeScreen extends StatelessWidget {
         centerTitle: true,
       ),
       body: Padding(
-        padding: const EdgeInsets.all(24.0),
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Icon(Icons.videocam_rounded, size: 80, color: Colors.amber),
-            const SizedBox(height: 16),
+            const Icon(Icons.videocam_rounded, size: 60, color: Colors.amber),
+            const SizedBox(height: 10),
             const Text(
               'इस फ़ोन का काम चुनें:',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 22),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 18),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 backgroundColor: Colors.redAccent,
                 foregroundColor: Colors.white,
               ),
-              icon: const Icon(Icons.camera_alt),
-              label: const Text(
-                'कैमरा मोड (दुकान वाला फ़ोन)',
-                style: TextStyle(fontSize: 16),
-              ),
+              icon: const Icon(Icons.camera_alt, size: 20),
+              label: const Text('कैमरा मोड', style: TextStyle(fontSize: 15)),
               onPressed: () {
                 Navigator.push(
                   context,
@@ -77,17 +77,17 @@ class HomeScreen extends StatelessWidget {
                 );
               },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 18),
+                padding: const EdgeInsets.symmetric(vertical: 12),
                 backgroundColor: Colors.amber.shade700,
                 foregroundColor: Colors.black,
               ),
-              icon: const Icon(Icons.video_library),
+              icon: const Icon(Icons.video_library, size: 20),
               label: const Text(
-                'प्लेबैक (सेव रिकॉर्डिंग देखें)',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                'प्लेबैक',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
               ),
               onPressed: () {
                 Navigator.push(
@@ -96,23 +96,20 @@ class HomeScreen extends StatelessWidget {
                 );
               },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
+                padding: const EdgeInsets.symmetric(vertical: 12),
               ),
-              icon: const Icon(Icons.live_tv),
+              icon: const Icon(Icons.qr_code_scanner, size: 20),
               label: const Text(
-                'लाइव मोड (अगले चरण में जुड़ेगा)',
-                style: TextStyle(fontSize: 15),
+                'लाइव पेयर (QR स्कैन)',
+                style: TextStyle(fontSize: 14),
               ),
               onPressed: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'रिकॉर्डिंग अलग रखी गई है। लाइव मोड अगले चरण में जोड़ेंगे।',
-                    ),
-                  ),
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ViewerPairScreen()),
                 );
               },
             ),
@@ -156,6 +153,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   bool _isStreamingFrames = false;
   bool _isBusyWithClip = false;
 
+  late final String _roomId;
   Timer? _loopTimer;
   Timer? _motionIdleTimer;
   Uint8List? _previousSample;
@@ -167,8 +165,59 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   @override
   void initState() {
     super.initState();
+    _roomId = _generateRoomId();
     WakelockPlus.enable();
     _initCamera();
+  }
+
+  String _generateRoomId() {
+    final rnd = Random();
+    final numPart = 100000 + rnd.nextInt(900000);
+    return 'SHYAM-$numPart';
+  }
+
+  void _showQrDialog() {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('दुकान कैमरा QR कोड'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 210,
+              height: 210,
+              child: Container(
+                color: Colors.white,
+                padding: const EdgeInsets.all(8),
+                child: QrImageView(
+                  data: _roomId,
+                  version: QrVersions.auto,
+                  size: 190,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'रूम आईडी: $_roomId',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'दूसरे फ़ोन में "लाइव पेयर (QR स्कैन)" से इसे स्कैन करें।',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('बंद करें'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _initCamera() async {
@@ -418,8 +467,13 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('कैमरा रिकॉर्डिंग मोड'),
+        title: const Text('कैमरा मोड'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.qr_code_2),
+            tooltip: 'QR कोड',
+            onPressed: _showQrDialog,
+          ),
           IconButton(
             icon: const Icon(Icons.video_library),
             tooltip: 'प्लेबैक',
@@ -430,14 +484,9 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               );
             },
           ),
-          Row(
-            children: [
-              const Text('मोशन', style: TextStyle(fontSize: 13)),
-              Switch(
-                value: _motionSensorOn,
-                onChanged: _toggleMotionSensor,
-              ),
-            ],
+          Switch(
+            value: _motionSensorOn,
+            onChanged: _toggleMotionSensor,
           ),
         ],
       ),
@@ -449,32 +498,35 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                 : Center(child: Text(_statusText)),
           ),
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(14),
             color: Colors.black87,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  _statusText,
-                  style: const TextStyle(color: Colors.greenAccent),
+                  'रूम: $_roomId • $_statusText',
+                  style: const TextStyle(color: Colors.greenAccent, fontSize: 13),
                 ),
                 if (_lastSavedPath.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
                     _lastSavedPath,
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     ElevatedButton.icon(
-                      onPressed: _isRecording ? _stopAndSave : _startContinuousLoop,
+                      onPressed:
+                          _isRecording ? _stopAndSave : _startContinuousLoop,
                       icon: Icon(
                         _isRecording ? Icons.stop : Icons.fiber_manual_record,
+                        size: 18,
                       ),
-                      label: Text(_isRecording ? 'रोकें और सेव करें' : 'शुरू करें'),
+                      label:
+                          Text(_isRecording ? 'रोकें व सेव' : 'शुरू करें'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor:
                             _isRecording ? Colors.red : Colors.green,
@@ -482,12 +534,91 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                     ),
                     ElevatedButton.icon(
                       onPressed: () => setState(() => _dimScreen = true),
-                      icon: const Icon(Icons.brightness_low),
+                      icon: const Icon(Icons.brightness_low, size: 18),
                       label: const Text('काली स्क्रीन'),
                     ),
                   ],
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ViewerPairScreen extends StatefulWidget {
+  const ViewerPairScreen({super.key});
+
+  @override
+  State<ViewerPairScreen> createState() => _ViewerPairScreenState();
+}
+
+class _ViewerPairScreenState extends State<ViewerPairScreen> {
+  String? _pairedRoomId;
+  bool _scannedOnce = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('लाइव पेयर (QR स्कैन)')),
+      body: Column(
+        children: [
+          Expanded(
+            flex: 3,
+            child: MobileScanner(
+              onDetect: (capture) {
+                if (_scannedOnce) return;
+                final raw = capture.barcodes.firstOrNull?.rawValue;
+                if (raw != null && raw.trim().isNotEmpty) {
+                  setState(() {
+                    _pairedRoomId = raw.trim();
+                    _scannedOnce = true;
+                  });
+                }
+              },
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              color: Colors.black87,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    _pairedRoomId == null
+                        ? 'दुकान वाले फ़ोन का QR कोड स्कैन करें'
+                        : 'पेयर हो गया: $_pairedRoomId',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: _pairedRoomId == null
+                          ? Colors.amber
+                          : Colors.greenAccent,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'अगले चरण में इसी रूम आईडी से फ़ायरबेस/लाइव वीडियो जुड़ेगा।',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_pairedRoomId != null)
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        _pairedRoomId = null;
+                        _scannedOnce = false;
+                      }),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('दोबारा स्कैन करें'),
+                    ),
+                ],
+              ),
             ),
           ),
         ],
@@ -543,109 +674,4 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('प्लेबैक • सेव रिकॉर्डिंग'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadVideos,
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _videos.isEmpty
-              ? const Center(
-                  child: Text(
-                    'अभी कोई रिकॉर्डिंग नहीं मिली।\nMovies/ShyamCCTV_Recordings खाली है।',
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: _videos.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final file = _videos[index];
-                    final name = file.path.split('/').last;
-                    final sizeMb =
-                        (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
-                    return ListTile(
-                      leading: const Icon(Icons.play_circle_fill,
-                          color: Colors.amber, size: 36),
-                      title: Text(name),
-                      subtitle: Text('$sizeMb MB'),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => VideoPlayerScreen(videoFile: file),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-    );
-  }
-}
-
-class VideoPlayerScreen extends StatefulWidget {
-  final File videoFile;
-  const VideoPlayerScreen({super.key, required this.videoFile});
-
-  @override
-  State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
-}
-
-class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
-  late VideoPlayerController _controller;
-  bool _ready = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = VideoPlayerController.file(widget.videoFile)
-      ..initialize().then((_) {
-        if (!mounted) return;
-        setState(() => _ready = true);
-        _controller.play();
-      });
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final name = widget.videoFile.path.split('/').last;
-    return Scaffold(
-      appBar: AppBar(title: Text(name)),
-      body: Center(
-        child: _ready
-            ? AspectRatio(
-                aspectRatio: _controller.value.aspectRatio,
-                child: VideoPlayer(_controller),
-              )
-            : const CircularProgressIndicator(),
-      ),
-      floatingActionButton: _ready
-          ? FloatingActionButton(
-              onPressed: () {
-                setState(() {
-                  if (_controller.value.isPlaying) {
-                    _controller.pause();
-                  } else {
-                    _controller.play();
-                  }
-                });
-              },
-              child: Icon(
-                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
-              ),
-            )
-          : null,
-    );
-  }
-}
+        title: const Text('प्लेबैक • सेव रिकॉर्ड
