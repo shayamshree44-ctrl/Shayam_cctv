@@ -199,12 +199,14 @@ class FirebaseSignaling {
     return res.statusCode >= 200 && res.statusCode < 300;
   }
 
-  static Future?> getJson(String path) async {
+    static Future?> getJson(String path) async {
     final res = await http.get(await _uri(path));
     if (res.statusCode != 200 || res.body == 'null') return null;
     final decoded = jsonDecode(res.body);
     if (decoded is Map<String, dynamic>) return decoded;
     return null;
+  }
+
   }
 
   static Future<String?> getString(String path) async {
