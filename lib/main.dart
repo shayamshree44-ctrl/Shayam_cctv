@@ -650,4 +650,107 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
 
   Uint8List _buildFrameSample(CameraImage image) {
     final plane = image.planes.first;
-    final byt
+      Uint8List _buildFrameSample(CameraImage image) {
+    final plane = image.planes.first;
+    final bytes = plane.bytes;
+    final step = (bytes.length ~/ 400).clamp(1, 500);
+    final sampled = <int>[];
+    for (int i = 0; i < bytes.length && sampled.length < 400; i += step) {
+      sampled.add(bytes[i]);
+    }
+    return Uint8List.fromList(sampled);
+  }
+
+  double _calculateDiff(Uint8List a, Uint8List b) {
+    final len = a.length < b.length ? a.length : b.length;
+    if (len == 0) return 0;
+    double sum = 0;
+    for (int i = 0; i < len; i++) {
+      sum += (a[i] - b[i]).abs();
+    }
+    return sum / len;
+  }
+
+  Future<void> _onMotionDetected() async {
+    _motionIdleTimer?.cancel();
+    _motionIdleTimer = Timer(const Duration(seconds: 15), () async {
+      if (_motionSensorOn && _isRecording && !_isBusyWithClip) {
+        await _saveCurrentClip(restartAfter: false);
+        if (mounted) {
+          setState(() {
+            _isRecording = false;
+            _statusText = 'Motion stopped, clip saved.';
+          });
+        }
+      }
+    });
+
+    if (_isRecording || _isBusyWithClip || _controller == null) return;
+
+    _isBusyWithClip = true;
+    try {
+      if (_isStreamingFrames) {
+        await _controller!.stopImageStream();
+        _isStreamingFrames = false;
+      }
+      if (!_controller!.value.isRecordingVideo) {
+        await _controller!.startVideoRecording();
+      }
+      if (mounted) {
+        setState(() {
+          _isRecording = true;
+          _statusText = 'Motion detected! Recording...';
+        });
+      }
+    } finally {
+      _isBusyWithClip = false;
+    }
+  }
+
+  Future<void> _saveCurrentClip({required bool restartAfter}) async {
+    if (_controller == null || !_controller!.value.isRecordingVideo) return;
+    if (_isBusyWithClip) return;
+
+    _isBusyWithClip = true;
+    try {
+      final XFile tempFile = await _controller!.stopVideoRecording();
+      final saveDir = await getShyamSaveDirectory();
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')[0];
+      final targetFile = File('${saveDir.path}/ShyamCCTV_$stamp.mp4');
+
+      await File(tempFile.path).copy(targetFile.path);
+      try {
+        await File(tempFile.path).delete();
+      } catch (_) {}
+
+      if (!mounted) return;
+      setState(() {
+        _lastSavedPath = targetFile.path;
+        _statusText = 'Saved: Movies/ShyamCCTV_Recordings';
+      });
+
+      if (restartAfter && _isRecording) {
+        await _controller!.startVideoRecording();
+      }
+    } finally {
+      _isBusyWithClip = false;
+    }
+  }
+
+  Future<void> _stopAndSave() async {
+    _loopTimer?.cancel();
+    _motionIdleTimer?.cancel();
+    await _stopMotionDetectionStream();
+    await _saveCurrentClip(restartAfter: false);
+
+    if (!mounted) return;
+    setState(() {
+      _motionSensorOn = false;
+      _isRecording = false;
+      _statusText = 'Recording stopped and saved.';
+    });
+  }
+
