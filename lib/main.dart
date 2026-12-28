@@ -45,7 +45,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ShyamCCTV • जय श्री श्याम'),
+        title: const Text('ShyamCCTV'),
         centerTitle: true,
       ),
       body: Padding(
@@ -57,7 +57,7 @@ class HomeScreen extends StatelessWidget {
             const Icon(Icons.videocam_rounded, size: 60, color: Colors.amber),
             const SizedBox(height: 10),
             const Text(
-              'इस फ़ोन का काम चुनें:',
+              'Select Mode',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
@@ -69,7 +69,7 @@ class HomeScreen extends StatelessWidget {
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.camera_alt, size: 20),
-              label: const Text('कैमरा मोड', style: TextStyle(fontSize: 15)),
+              label: const Text('Camera Mode', style: TextStyle(fontSize: 15)),
               onPressed: () {
                 Navigator.push(
                   context,
@@ -86,7 +86,7 @@ class HomeScreen extends StatelessWidget {
               ),
               icon: const Icon(Icons.video_library, size: 20),
               label: const Text(
-                'प्लेबैक',
+                'Playback',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
               ),
               onPressed: () {
@@ -103,7 +103,7 @@ class HomeScreen extends StatelessWidget {
               ),
               icon: const Icon(Icons.qr_code_scanner, size: 20),
               label: const Text(
-                'लाइव पेयर (QR स्कैन)',
+                'Live Pair (QR Scan)',
                 style: TextStyle(fontSize: 14),
               ),
               onPressed: () {
@@ -159,7 +159,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   Uint8List? _previousSample;
   DateTime _lastFrameCheck = DateTime.fromMillisecondsSinceEpoch(0);
 
-  String _statusText = 'कैमरा शुरू हो रहा है...';
+  String _statusText = 'Starting camera...';
   String _lastSavedPath = '';
 
   @override
@@ -180,7 +180,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('दुकान कैमरा QR कोड'),
+        title: const Text('Shop Camera QR'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -199,12 +199,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              'रूम आईडी: $_roomId',
+              'Room ID: $_roomId',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
             const Text(
-              'दूसरे फ़ोन में "लाइव पेयर (QR स्कैन)" से इसे स्कैन करें।',
+              'Scan this in Live Pair (QR Scan) on viewer phone.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: Colors.white70),
             ),
@@ -213,7 +213,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('बंद करें'),
+            child: const Text('Close'),
           ),
         ],
       ),
@@ -229,7 +229,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     ].request();
 
     if (cameras.isEmpty) {
-      setState(() => _statusText = 'कोई कैमरा नहीं मिला!');
+      setState(() => _statusText = 'No camera found!');
       return;
     }
 
@@ -240,7 +240,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     );
     await _controller!.initialize();
     if (!mounted) return;
-    setState(() => _statusText = 'रिकॉर्डिंग के लिए तैयार');
+    setState(() => _statusText = 'Ready to record');
     await _startContinuousLoop();
   }
 
@@ -255,8 +255,8 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     setState(() {
       _isRecording = true;
       _statusText = _motionSensorOn
-          ? 'मोशन सेंसर चालू — हलचल पर रिकॉर्डिंग'
-          : 'लगातार रिकॉर्डिंग चालू है...';
+          ? 'Motion sensor ON - recording on motion'
+          : 'Continuous recording active...';
     });
 
     _loopTimer?.cancel();
@@ -296,7 +296,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       _isStreamingFrames = true;
       setState(() {
         _isRecording = false;
-        _statusText = 'मोशन सेंसर सक्रिय — हलचल का इंतज़ार...';
+        _statusText = 'Motion sensor active - waiting...';
       });
 
       await _controller!.startImageStream((CameraImage image) async {
@@ -360,7 +360,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         if (mounted) {
           setState(() {
             _isRecording = false;
-            _statusText = 'हलचल रुकी, क्लिप सेव — इंतज़ार जारी...';
+            _statusText = 'Motion stopped, clip saved.';
           });
         }
       }
@@ -380,7 +380,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       if (mounted) {
         setState(() {
           _isRecording = true;
-          _statusText = 'हलचल मिली! मोशन रिकॉर्डिंग चालू...';
+          _statusText = 'Motion detected! Recording...';
         });
       }
     } finally {
@@ -410,7 +410,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       if (!mounted) return;
       setState(() {
         _lastSavedPath = targetFile.path;
-        _statusText = 'सेव हो गया: Movies/ShyamCCTV_Recordings';
+        _statusText = 'Saved: Movies/ShyamCCTV_Recordings';
       });
 
       if (restartAfter && _isRecording) {
@@ -431,7 +431,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     setState(() {
       _motionSensorOn = false;
       _isRecording = false;
-      _statusText = 'रिकॉर्डिंग रोकी गई और सेव हो गई।';
+      _statusText = 'Recording stopped and saved.';
     });
   }
 
@@ -456,7 +456,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
           backgroundColor: Colors.black,
           body: Center(
             child: Text(
-              'श्याम सीसीटीवी रिकॉर्डिंग चालू है\nस्क्रीन वापस लाने के लिए डबल टैप करें',
+              'ShyamCCTV Recording Active\nDouble tap to restore screen',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white24),
             ),
@@ -467,16 +467,16 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('कैमरा मोड'),
+        title: const Text('Camera Mode'),
         actions: [
           IconButton(
             icon: const Icon(Icons.qr_code_2),
-            tooltip: 'QR कोड',
+            tooltip: 'QR Code',
             onPressed: _showQrDialog,
           ),
           IconButton(
             icon: const Icon(Icons.video_library),
-            tooltip: 'प्लेबैक',
+            tooltip: 'Playback',
             onPressed: () {
               Navigator.push(
                 context,
@@ -504,7 +504,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  'रूम: $_roomId • $_statusText',
+                  'Room: $_roomId - $_statusText',
                   style: const TextStyle(color: Colors.greenAccent, fontSize: 13),
                 ),
                 if (_lastSavedPath.isNotEmpty) ...[
@@ -526,7 +526,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                         size: 18,
                       ),
                       label:
-                          Text(_isRecording ? 'रोकें व सेव' : 'शुरू करें'),
+                          Text(_isRecording ? 'Stop & Save' : 'Start'),
                       style: ElevatedButton.styleFrom(
                         backgroundColor:
                             _isRecording ? Colors.red : Colors.green,
@@ -535,7 +535,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                     ElevatedButton.icon(
                       onPressed: () => setState(() => _dimScreen = true),
                       icon: const Icon(Icons.brightness_low, size: 18),
-                      label: const Text('काली स्क्रीन'),
+                      label: const Text('Dim Screen'),
                     ),
                   ],
                 ),
@@ -562,7 +562,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('लाइव पेयर (QR स्कैन)')),
+      appBar: AppBar(title: const Text('Live Pair (QR Scan)')),
       body: Column(
         children: [
           Expanded(
@@ -591,8 +591,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                 children: [
                   Text(
                     _pairedRoomId == null
-                        ? 'दुकान वाले फ़ोन का QR कोड स्कैन करें'
-                        : 'पेयर हो गया: $_pairedRoomId',
+                        ? 'Scan QR code from shop phone'
+                        : 'Paired: $_pairedRoomId',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -603,7 +603,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'अगले चरण में इसी रूम आईडी से फ़ायरबेस/लाइव वीडियो जुड़ेगा।',
+                    'Live streaming signaling will connect in the next step.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: Colors.white70),
                   ),
@@ -615,7 +615,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                         _scannedOnce = false;
                       }),
                       icon: const Icon(Icons.refresh),
-                      label: const Text('दोबारा स्कैन करें'),
+                      label: const Text('Scan Again'),
                     ),
                 ],
               ),
@@ -674,4 +674,8 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('प्लेबैक • सेव रिकॉर्ड
+        title: const Text('Playback - Saved Recordings'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loa
