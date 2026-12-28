@@ -678,4 +678,46 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            onPressed: _loa
+            onPressed: _loadVideos,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _videos.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No recordings found.\nMovies/ShyamCCTV_Recordings is empty.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: _videos.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final file = _videos[index];
+                    final name = file.path.split('/').last;
+                    final sizeMb =
+                        (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
+                    return ListTile(
+                      leading: const Icon(
+                        Icons.play_circle_fill,
+                        color: Colors.amber,
+                        size: 36,
+                      ),
+                      title: Text(name),
+                      subtitle: Text('$sizeMb MB'),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => VideoPlayerScreen(videoFile: file),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+    );
+  }
+}
