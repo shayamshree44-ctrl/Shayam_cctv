@@ -114,7 +114,7 @@ class HomeScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const PlaybackListScreen()),
+                  MaterialPageRoute(builder: (_) => PlaybackListScreen()),
                 );
               },
             ),
@@ -131,7 +131,7 @@ class HomeScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const ViewerPairScreen()),
+                  MaterialPageRoute(builder: (_) => ViewerPairScreen()),
                 );
               },
             ),
@@ -199,14 +199,12 @@ class FirebaseSignaling {
     return res.statusCode >= 200 && res.statusCode < 300;
   }
 
-    static Future?> getJson(String path) async {
+  static Future?> getJson(String path) async {
     final res = await http.get(await _uri(path));
     if (res.statusCode != 200 || res.body == 'null') return null;
     final decoded = jsonDecode(res.body);
     if (decoded is Map<String, dynamic>) return decoded;
     return null;
-  }
-
   }
 
   static Future<String?> getString(String path) async {
@@ -216,7 +214,6 @@ class FirebaseSignaling {
     return decoded is String ? decoded : null;
   }
 }
-
 class CameraModeScreen extends StatefulWidget {
   const CameraModeScreen({super.key});
 
@@ -232,6 +229,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   bool _isStreamingFrames = false;
   bool _isBusyWithClip = false;
   bool _livePublishing = false;
+  bool _checkingRequests = false;
 
   late final String _inviteToken;
   late final String _sessionId;
@@ -270,16 +268,35 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   }
 
   Future<void> _initInviteAndCamera() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      try {
+        final cred = await FirebaseAuth.instance.signInAnonymously();
+        user = cred.user;
+      } catch (_) {
+        user = null;
+      }
+    }
+
+    final uid = user?.uid;
     if (uid != null) {
       final expiresAt =
           DateTime.now().millisecondsSinceEpoch + (24 * 3600 * 1000);
-      await FirebaseSignaling.putJson('pairingInvites/$_inviteToken', {
-        'cameraUid': uid,
-        'expiresAt': expiresAt,
-        'status': 'waiting',
-      });
+      final ok = await FirebaseSignaling.putJson(
+        'pairingInvites/$_inviteToken',
+        {
+          'cameraUid': uid,
+          'expiresAt': expiresAt,
+          'status': 'waiting',
+        },
+      );
+      if (!ok && mounted) {
+        setState(() => _statusText = 'Invite publish failed (check rules/auth)');
+      }
+    } else if (mounted) {
+      setState(() => _statusText = 'Auth unavailable (local recording only)');
     }
+
     await _initCamera();
     _startRequestWatcher();
   }
@@ -287,25 +304,45 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   void _startRequestWatcher() {
     _signalPollTimer?.cancel();
     _signalPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      final reqs =
-          await FirebaseSignaling.getJson('pairingRequests/$_inviteToken');
-      if (reqs == null || !mounted) return;
+      if (_checkingRequests || !mounted) return;
+      if (FirebaseAuth.instance.currentUser == null) return;
 
-      for (final entry in reqs.entries) {
-        final viewerUid = entry.key;
-        if (_handledRequests.contains(viewerUid)) continue;
-        if (entry.value is! Map<String, dynamic>) continue;
-        final data = entry.value as Map<String, dynamic>;
-        final status = data['status'] as String?;
-        final requestedAt = data['requestedAt'];
+      _checkingRequests = true;
+      try {
+        final reqs =
+            await FirebaseSignaling.getJson('pairingRequests/$_inviteToken');
+        if (reqs == null || !mounted) return;
 
-        if (status == 'approval_pending' && requestedAt is int) {
-          _handledRequests.add(viewerUid);
-          await _showApprovalDialog(viewerUid, requestedAt);
-        } else if (status == 'approved') {
-          _handledRequests.add(viewerUid);
-          _approvedViewerUid = viewerUid;
+        for (final entry in reqs.entries) {
+          final viewerUid = entry.key;
+          if (_handledRequests.contains(viewerUid)) continue;
+
+          final rawValue = entry.value;
+          if (rawValue is! Map) continue;
+          final data = Map<String, dynamic>.from(rawValue);
+
+          final status = data['status'] as String?;
+          final requestedAtRaw = data['requestedAt'];
+          final requestedAt =
+              requestedAtRaw is num ? requestedAtRaw.toInt() : null;
+
+          if (status == 'approval_pending' && requestedAt != null) {
+            _handledRequests.add(viewerUid);
+            await _showApprovalDialog(viewerUid, requestedAt);
+          } else if (status == 'approved') {
+            _handledRequests.add(viewerUid);
+            if (mounted) {
+              setState(() => _approvedViewerUid = viewerUid);
+            } else {
+              _approvedViewerUid = viewerUid;
+            }
+          } else if (status == 'rejected') {
+            _handledRequests.add(viewerUid);
+          }
         }
+      } catch (_) {
+      } finally {
+        _checkingRequests = false;
       }
     });
   }
@@ -450,6 +487,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         'senderUid': uid,
         'createdAt': DateTime.now().millisecondsSinceEpoch,
       });
+
       final Set<String> seenViewerCandidates = {};
       bool answerApplied = false;
 
@@ -463,11 +501,14 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
           for (final entry in reqs.entries) {
             final vUid = entry.key;
             if (_handledRequests.contains(vUid)) continue;
-            if (entry.value is Map<String, dynamic>) {
-              final d = entry.value as Map<String, dynamic>;
-              if (d['status'] == 'approval_pending' && d['requestedAt'] is int) {
+            if (entry.value is Map) {
+              final d = Map<String, dynamic>.from(entry.value as Map);
+              if (d['status'] == 'approval_pending' && d['requestedAt'] is num) {
                 _handledRequests.add(vUid);
-                await _showApprovalDialog(vUid, d['requestedAt'] as int);
+                await _showApprovalDialog(
+                  vUid,
+                  (d['requestedAt'] as num).toInt(),
+                );
               }
             }
           }
@@ -494,14 +535,13 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
             await FirebaseSignaling.getJson('$sessionPath/viewerCandidates');
         if (candidates != null) {
           for (final entry in candidates.entries) {
-            if (seenViewerCandidates.add(entry.key) &&
-                entry.value is Map<String, dynamic>) {
-              final c = entry.value as Map<String, dynamic>;
+            if (seenViewerCandidates.add(entry.key) && entry.value is Map) {
+              final c = Map<String, dynamic>.from(entry.value as Map);
               await _peerConnection!.addCandidate(
                 RTCIceCandidate(
                   c['candidate'] as String? ?? '',
                   c['sdpMid'] as String? ?? '',
-                  c['sdpMLineIndex'] as int? ?? 0,
+                  (c['sdpMLineIndex'] as num?)?.toInt() ?? 0,
                 ),
               );
             }
@@ -537,7 +577,6 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     }
     _startRequestWatcher();
   }
-
   Future<void> _initCamera() async {
     await [
       Permission.camera,
@@ -809,7 +848,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const PlaybackListScreen()),
+                MaterialPageRoute(builder: (_) => PlaybackListScreen()),
               );
             },
           ),
@@ -875,7 +914,6 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     );
   }
 }
-
 class ViewerPairScreen extends StatefulWidget {
   const ViewerPairScreen({super.key});
 
@@ -903,7 +941,17 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
   Future<void> _requestAndConnect(String token) async {
     if (_connecting) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      try {
+        final cred = await FirebaseAuth.instance.signInAnonymously();
+        user = cred.user;
+      } catch (_) {
+        user = null;
+      }
+    }
+
+    final uid = user?.uid;
     if (uid == null) {
       setState(() => _connStatus = 'Auth failed');
       return;
@@ -1018,14 +1066,13 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
           await FirebaseSignaling.getJson('$sessionPath/cameraCandidates');
       if (camCandidates != null) {
         for (final entry in camCandidates.entries) {
-          if (_seenCameraCandidates.add(entry.key) &&
-              entry.value is Map<String, dynamic>) {
-            final c = entry.value as Map<String, dynamic>;
+          if (_seenCameraCandidates.add(entry.key) && entry.value is Map) {
+            final c = Map<String, dynamic>.from(entry.value as Map);
             await _peerConnection!.addCandidate(
               RTCIceCandidate(
                 c['candidate'] as String? ?? '',
                 c['sdpMid'] as String? ?? '',
-                c['sdpMLineIndex'] as int? ?? 0,
+                (c['sdpMLineIndex'] as num?)?.toInt() ?? 0,
               ),
             );
           }
@@ -1077,7 +1124,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                     },
                   ),
           ),
-                    Expanded(
+          Expanded(
             flex: 2,
             child: Container(
               width: double.infinity,
@@ -1134,6 +1181,163 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class PlaybackListScreen extends StatefulWidget {
+  const PlaybackListScreen({super.key});
+
+  @override
+  State<PlaybackListScreen> createState() => _PlaybackListScreenState();
+}
+
+class _PlaybackListScreenState extends State<PlaybackListScreen> {
+  List<File> _videos = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVideos();
+  }
+
+  Future<void> _loadVideos() async {
+    setState(() => _loading = true);
+    final dir = await getShyamSaveDirectory();
+    if (!await dir.exists()) {
+      setState(() {
+        _videos = [];
+        _loading = false;
+      });
+      return;
+    }
+
+    final files = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.toLowerCase().endsWith('.mp4'))
+        .toList();
+
+    files.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+
+    if (!mounted) return;
+    setState(() {
+      _videos = files;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Playback - Saved Recordings'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadVideos,
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _videos.isEmpty
+              ? const Center(
+                  child: Text(
+                    'No recordings found.\nMovies/ShyamCCTV_Recordings is empty.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: _videos.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final file = _videos[index];
+                    final name = file.path.split('/').last;
+                    final sizeMb =
+                        (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
+                    return ListTile(
+                      leading: const Icon(
+                        Icons.play_circle_fill,
+                        color: Colors.amber,
+                        size: 36,
+                      ),
+                      title: Text(name),
+                      subtitle: Text('$sizeMb MB'),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => VideoPlayerScreen(videoFile: file),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+class VideoPlayerScreen extends StatefulWidget {
+  final File videoFile;
+  const VideoPlayerScreen({super.key, required this.videoFile});
+
+  @override
+  State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
+}
+
+class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
+  late VideoPlayerController _controller;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.file(widget.videoFile)
+      ..initialize().then((_) {
+        if (!mounted) return;
+        setState(() => _ready = true);
+        _controller.play();
+      });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.videoFile.path.split('/').last;
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      body: Center(
+        child: _ready
+            ? AspectRatio(
+                aspectRatio: _controller.value.aspectRatio,
+                child: VideoPlayer(_controller),
+              )
+            : const CircularProgressIndicator(),
+      ),
+      floatingActionButton: _ready
+          ? FloatingActionButton(
+              onPressed: () {
+                setState(() {
+                  if (_controller.value.isPlaying) {
+                    _controller.pause();
+                  } else {
+                    _controller.play();
+                  }
+                });
+              },
+              child: Icon(
+                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              ),
+            )
+          : null,
     );
   }
 }
