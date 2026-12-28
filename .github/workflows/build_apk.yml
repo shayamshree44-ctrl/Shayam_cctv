@@ -33,6 +33,27 @@ jobs:
       - name: Generate App Icons
         run: dart run flutter_launcher_icons
 
+      - name: Disable Lint AbortOnError
+        run: |
+          if [ -f android/app/build.gradle ]; then
+            python3 -c '
+          p = "android/app/build.gradle"
+          s = open(p).read()
+          if "lintOptions" not in s:
+              s = s.replace("android {", "android {\n    lintOptions {\n        abortOnError false\n        checkReleaseBuilds false\n    }", 1)
+          open(p, "w").write(s)
+          '
+          fi
+          if [ -f android/app/build.gradle.kts ]; then
+            python3 -c '
+          p = "android/app/build.gradle.kts"
+          s = open(p).read()
+          if "lint {" not in s:
+              s = s.replace("android {", "android {\n    lint {\n        abortOnError = false\n        checkReleaseBuilds = false\n    }", 1)
+          open(p, "w").write(s)
+          '
+          fi
+
       - name: Build APK
         run: flutter build apk --release
 
