@@ -626,7 +626,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     );
   }
 }
-
 class PlaybackListScreen extends StatefulWidget {
   const PlaybackListScreen({super.key});
 
@@ -721,3 +720,66 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
     );
   }
 }
+
+class VideoPlayerScreen extends StatefulWidget {
+  final File videoFile;
+  const VideoPlayerScreen({super.key, required this.videoFile});
+
+  @override
+  State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
+}
+
+class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
+  late VideoPlayerController _controller;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.file(widget.videoFile)
+      ..initialize().then((_) {
+        if (!mounted) return;
+        setState(() => _ready = true);
+        _controller.play();
+      });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.videoFile.path.split('/').last;
+    return Scaffold(
+      appBar: AppBar(title: Text(name)),
+      body: Center(
+        child: _ready
+            ? AspectRatio(
+                aspectRatio: _controller.value.aspectRatio,
+                child: VideoPlayer(_controller),
+              )
+            : const CircularProgressIndicator(),
+      ),
+      floatingActionButton: _ready
+          ? FloatingActionButton(
+              onPressed: () {
+                setState(() {
+                  if (_controller.value.isPlaying) {
+                    _controller.pause();
+                  } else {
+                    _controller.play();
+                  }
+                });
+              },
+              child: Icon(
+                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+              ),
+            )
+          : null,
+    );
+  }
+}
+
