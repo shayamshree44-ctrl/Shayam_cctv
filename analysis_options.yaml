@@ -1,0 +1,17 @@
+analyzer:
+  language:
+    strict-casts: false
+    strict-raw-types: false
+  errors:
+    uri_does_not_exist: error
+    undefined_identifier: error
+    argument_type_not_assignable: error
+    deprecated_member_use: ignore
+    dead_code: info
+    unused_import: info
+    unused_local_variable: info
+
+linter:
+  rules:
+    avoid_print: false
+    
