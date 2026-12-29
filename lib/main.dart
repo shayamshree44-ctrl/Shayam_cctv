@@ -160,6 +160,8 @@ Future<Directory> getShyamSaveDirectory() async {
   }
 }
 
+typedef JsonMap = Map<String, dynamic>;
+
 class FirebaseSignaling {
   static Future<String?> _idToken() async {
     User? user = FirebaseAuth.instance.currentUser;
@@ -199,11 +201,13 @@ class FirebaseSignaling {
     return res.statusCode >= 200 && res.statusCode < 300;
   }
 
-  static Future?> getJson(String path) async {
+  static Future<JsonMap?> getJson(String path) async {
     final res = await http.get(await _uri(path));
     if (res.statusCode != 200 || res.body == 'null') return null;
     final decoded = jsonDecode(res.body);
-    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
     return null;
   }
 
