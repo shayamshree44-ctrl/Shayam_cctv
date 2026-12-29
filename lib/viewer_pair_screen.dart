@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -16,13 +15,10 @@ class ViewerPairScreen extends StatefulWidget {
 }
 
 class _ViewerPairScreenState extends State<ViewerPairScreen> {
-  final TextEditingController _tokenController =
-      TextEditingController();
+  final TextEditingController _tokenController = TextEditingController();
+  final MobileScannerController _scannerController = MobileScannerController();
 
-  final MobileScannerController _scannerController =
-      MobileScannerController();
-
-  String _status = 'Scan camera QR or paste invite token';
+  String _status = 'कैमरा QR स्कैन करें या इनवाइट टोकन पेस्ट करें';
 
   bool _busy = false;
   bool _approved = false;
@@ -38,9 +34,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   Timer? _pollTimer;
 
   RTCPeerConnection? _peerConnection;
-
-  final RTCVideoRenderer _remoteRenderer =
-      RTCVideoRenderer();
+  final RTCVideoRenderer _remoteRenderer = RTCVideoRenderer();
 
   final Set<String> _pushedViewerCandidates = {};
   final Set<String> _seenCameraCandidates = {};
@@ -54,33 +48,29 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   Future<void> _initRenderer() async {
     try {
       await _remoteRenderer.initialize();
-
       if (mounted) {
         setState(() => _rendererReady = true);
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _status = 'Renderer error: $e');
+        setState(() => _status = 'रेंडरर एरर: $e');
       }
     }
   }
 
   Future<void> _requestPairing(String rawToken) async {
     final token = rawToken.trim();
-
     if (token.isEmpty || _busy) return;
 
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(token)) {
-      setState(() => _status = 'Invalid token format');
+      setState(() => _status = 'गलत टोकन फ़ॉर्मैट (32 अक्षर का हेक्स टोकन चाहिए)');
       return;
     }
 
     User? user = FirebaseAuth.instance.currentUser;
-
     if (user == null) {
       try {
-        final cred =
-            await FirebaseAuth.instance.signInAnonymously();
+        final cred = await FirebaseAuth.instance.signInAnonymously();
         user = cred.user;
       } catch (_) {
         user = null;
@@ -88,16 +78,14 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     }
 
     final viewerUid = user?.uid;
-
     if (viewerUid == null) {
       if (mounted) {
-        setState(() => _status = 'Firebase Auth unavailable');
+        setState(() => _status = 'Firebase Auth उपलब्ध नहीं है');
       }
       return;
     }
 
     _pollTimer?.cancel();
-
     await _resetConnection();
 
     if (!mounted) return;
@@ -109,37 +97,30 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       _connected = false;
       _sessionId = null;
       _scannerPaused = true;
-      _status = 'Checking invite...';
+      _status = 'इनवाइट चेक हो रहा है...';
     });
 
-    final invite =
-        await FirebaseSignaling.getJson(
-      'pairingInvites/$token',
-    );
-
+    final invite = await FirebaseSignaling.getJson('pairingInvites/$token');
     if (!mounted) return;
 
     if (invite == null) {
       setState(() {
         _busy = false;
-        _status = 'Invalid or expired invite token';
+        _status = 'टोकन गलत है या समाप्त हो चुका है';
       });
       return;
     }
 
-    final expiresAt =
-        (invite['expiresAt'] as num?)?.toInt() ?? 0;
-
+    final expiresAt = (invite['expiresAt'] as num?)?.toInt() ?? 0;
     if (DateTime.now().millisecondsSinceEpoch > expiresAt) {
       setState(() {
         _busy = false;
-        _status = 'Invite expired';
+        _status = 'इनवाइट समाप्त हो चुका है';
       });
       return;
     }
 
     final now = DateTime.now().millisecondsSinceEpoch;
-
     final ok = await FirebaseSignaling.putJson(
       'pairingRequests/$token/$viewerUid',
       {
@@ -154,14 +135,14 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (!ok) {
       setState(() {
         _busy = false;
-        _status = 'Failed to send request (check DB rules)';
+        _status = 'रिक्वेस्ट भेजने में एरर (Firebase DB रूल्स चेक करें)';
       });
       return;
     }
 
     setState(() {
       _busy = false;
-      _status = 'Request sent. Waiting for camera approval...';
+      _status = 'रिक्वेस्ट भेज दी गई। कैमरा फ़ोन पर Approve करें...';
     });
 
     _pollTimer = Timer.periodic(
@@ -169,30 +150,26 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       (_) async {
         if (!mounted || _activeToken != token) return;
 
-        final reqData =
-            await FirebaseSignaling.getJson(
+        final reqData = await FirebaseSignaling.getJson(
           'pairingRequests/$token/$viewerUid',
         );
-
         if (!mounted || _activeToken != token) return;
 
         final status = reqData?['status'] as String?;
 
         if (status == 'rejected') {
           _pollTimer?.cancel();
-
           setState(() {
             _approved = false;
-            _status = 'Pairing rejected by camera device';
+            _status = 'कैमरा फ़ोन ने पेयरिंग रिजेक्ट कर दी';
           });
-
           return;
         }
 
         if (status == 'approved' && !_approved) {
           setState(() {
             _approved = true;
-            _status = 'Approved! Connecting live WebRTC...';
+            _status = 'अप्रूव हो गया! लाइव WebRTC जुड़ रहा है...';
           });
         }
 
@@ -205,7 +182,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
   Future<void> _resetConnection() async {
     final oldConnection = _peerConnection;
-
     _peerConnection = null;
 
     try {
@@ -213,91 +189,62 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     } catch (_) {}
 
     _remoteRenderer.srcObject = null;
-
     _pushedViewerCandidates.clear();
     _seenCameraCandidates.clear();
-
     _remoteDescSet = false;
     _connecting = false;
   }
 
-  Future<void> _connectWebRtc(
-    String token,
-    String viewerUid,
-  ) async {
+  Future<void> _connectWebRtc(String token, String viewerUid) async {
     if (_connecting || !mounted) return;
-
     _connecting = true;
 
     try {
-      final currentSessionRaw =
-          await FirebaseSignaling.getRawJson(
+      final currentSessionRaw = await FirebaseSignaling.getRawJson(
         'webrtcSessions/$token/currentSessionId',
       );
-
       if (!mounted) return;
 
-      final sessionId =
-          currentSessionRaw is String
-              ? currentSessionRaw
-              : null;
-
+      final sessionId = currentSessionRaw is String ? currentSessionRaw : null;
       if (sessionId == null || sessionId.isEmpty) return;
 
       if (_sessionId != sessionId) {
         await _resetConnection();
-
         if (!mounted) return;
 
         _sessionId = sessionId;
-
         setState(() {
           _connected = false;
-          _status = 'New session found. Connecting...';
+          _status = 'नया सेशन मिला। कनेक्ट हो रहा है...';
         });
       }
 
-      final sessionPath =
-          'webrtcSessions/$token/sessions/$sessionId';
-
-      final offerMap =
-          await FirebaseSignaling.getJson(
-        '$sessionPath/offer',
-      );
-
-      if (!mounted || offerMap == null ||
-          offerMap['sdp'] == null) {
+      final sessionPath = 'webrtcSessions/$token/sessions/$sessionId';
+      final offerMap = await FirebaseSignaling.getJson('$sessionPath/offer');
+      if (!mounted || offerMap == null || offerMap['sdp'] == null) {
         return;
       }
 
       if (_peerConnection == null) {
-        final pc =
-            await createPeerConnection(kFreeRtcConfig);
-
+        final pc = await createPeerConnection(kFreeRtcConfig);
         _peerConnection = pc;
 
         pc.onTrack = (RTCTrackEvent event) {
           if (event.streams.isNotEmpty && mounted) {
-            _remoteRenderer.srcObject =
-                event.streams.first;
-
+            _remoteRenderer.srcObject = event.streams.first;
             setState(() {
               _connected = true;
-              _status = 'Live stream connected';
+              _status = 'लाइव स्ट्रीम कनेक्ट हो गई';
             });
           }
         };
 
-        pc.onIceCandidate =
-            (RTCIceCandidate candidate) async {
+        pc.onIceCandidate = (RTCIceCandidate candidate) async {
           if (candidate.candidate == null) return;
 
           final sdpMid = candidate.sdpMid ?? '';
-          final sdpMLineIndex =
-              candidate.sdpMLineIndex ?? 0;
-
-          final key =
-              '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
+          final sdpMLineIndex = candidate.sdpMLineIndex ?? 0;
+          final key = '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
 
           if (_pushedViewerCandidates.add(key)) {
             await FirebaseSignaling.postJson(
@@ -313,20 +260,20 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
         };
       }
 
+      final pc = _peerConnection;
+      if (pc == null) return;
+
       if (!_remoteDescSet) {
-        await _peerConnection!.setRemoteDescription(
+        await pc.setRemoteDescription(
           RTCSessionDescription(
             offerMap['sdp'] as String,
             offerMap['type'] as String? ?? 'offer',
           ),
         );
-
         _remoteDescSet = true;
 
-        final answer =
-            await _peerConnection!.createAnswer();
-
-        await _peerConnection!.setLocalDescription(answer);
+        final answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
 
         await FirebaseSignaling.putJson(
           '$sessionPath/answer',
@@ -334,42 +281,37 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
             'type': 'answer',
             'sdp': answer.sdp,
             'senderUid': viewerUid,
-            'createdAt':
-                DateTime.now().millisecondsSinceEpoch,
+            'createdAt': DateTime.now().millisecondsSinceEpoch,
           },
         );
       }
 
-      final camCandidates =
-          await FirebaseSignaling.getJson(
+      final camCandidates = await FirebaseSignaling.getJson(
         '$sessionPath/cameraCandidates',
       );
 
-      if (camCandidates != null) {
+      if (camCandidates != null && _peerConnection != null) {
         for (final entry in camCandidates.entries) {
-          if (_seenCameraCandidates.contains(entry.key)) {
-            continue;
-          }
-
+          if (_seenCameraCandidates.contains(entry.key)) continue;
           if (entry.value is! Map) continue;
 
-          final c =
-              Map<String, dynamic>.from(entry.value as Map);
+          final c = Map<String, dynamic>.from(entry.value as Map);
+          final candStr = c['candidate'] as String?;
+          if (candStr == null || candStr.isEmpty) continue;
 
           await _peerConnection!.addCandidate(
             RTCIceCandidate(
-              c['candidate'] as String? ?? '',
+              candStr,
               c['sdpMid'] as String? ?? '',
               (c['sdpMLineIndex'] as num?)?.toInt() ?? 0,
             ),
           );
-
           _seenCameraCandidates.add(entry.key);
         }
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _status = 'WebRTC error: $e');
+        setState(() => _status = 'WebRTC एरर: $e');
       }
     } finally {
       _connecting = false;
@@ -381,11 +323,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
     for (final barcode in capture.barcodes) {
       final value = barcode.rawValue;
-
       if (value != null && value.trim().isNotEmpty) {
         _scannerPaused = true;
         _tokenController.text = value.trim();
-
         _requestPairing(value.trim());
         break;
       }
@@ -395,15 +335,11 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
-
     _scannerController.dispose();
     _tokenController.dispose();
-
     _peerConnection?.close().catchError((_) {});
-
     _remoteRenderer.srcObject = null;
     _remoteRenderer.dispose();
-
     super.dispose();
   }
 
@@ -421,18 +357,19 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                 ? RTCVideoView(
                     _remoteRenderer,
                     objectFit:
-                        RTCVideoViewObjectFit
-                            .RTCVideoViewObjectFitContain,
+                        RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
                   )
                 : MobileScanner(
                     controller: _scannerController,
                     onDetect: _onBarcodeDetect,
                     errorBuilder: (context, error, child) {
                       return Center(
-                        child: Text(
-                          'Scanner error: ${error.errorCode.name}',
-                          style: const TextStyle(
-                            color: Colors.amber,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            'QR स्कैनर चालू नहीं हो पाया (${error.errorCode.name}).\nनीचे टोकन पेस्ट करके Pair दबाएँ।',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.amber),
                           ),
                         ),
                       );
@@ -443,24 +380,17 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
             padding: const EdgeInsets.all(14),
             color: Colors.black87,
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
                   _status,
-                  style: const TextStyle(
-                    color: Colors.amber,
-                    fontSize: 13,
-                  ),
+                  style: const TextStyle(color: Colors.amber, fontSize: 13),
                 ),
                 if (_activeToken != null) ...[
                   const SizedBox(height: 4),
                   Text(
                     'Session: ${_sessionId ?? 'pending'}',
-                    style: const TextStyle(
-                      color: Colors.white54,
-                      fontSize: 11,
-                    ),
+                    style: const TextStyle(color: Colors.white54, fontSize: 11),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -481,10 +411,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                       onPressed: _busy
                           ? null
                           : () {
-                              _scannerPaused = false;
-                              _requestPairing(
-                                _tokenController.text,
-                              );
+                              _scannerPaused = true;
+                              _requestPairing(_tokenController.text);
                             },
                       child: const Text('Pair'),
                     ),
