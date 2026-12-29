@@ -20,15 +20,15 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   final MobileScannerController _scannerController = MobileScannerController(
     autoStart: false,
     detectionSpeed: DetectionSpeed.normal,
-    facing: CameraFacing.back,
   );
 
-  String _status = 'कैमरा QR स्कैन करें या इनवाइट टोकन पेस्ट करें';
+  String _status = 'Token paste karke Pair dabao (QR optional)';
 
   bool _busy = false;
   bool _approved = false;
   bool _connected = false;
   bool _scannerPaused = false;
+  bool _scannerFailed = false;
   bool _connecting = false;
   bool _remoteDescSet = false;
   bool _rendererReady = false;
@@ -53,26 +53,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     });
   }
 
-  Future<void> _startScannerSafely() async {
-    if (_scannerPaused || _connected || !mounted) return;
-    try {
-      final status = await Permission.camera.request();
-      if (!status.isGranted) {
-        if (mounted) {
-          setState(() {
-            _status = 'कैमरा परमिशन दें या नीचे टोकन पेस्ट करें';
-          });
-        }
-        return;
-      }
-      await _scannerController.start();
-    } catch (e) {
-      if (mounted) {
-        setState(() => _status = 'स्कैनर स्टार्ट नहीं हुआ: $e');
-      }
-    }
-  }
-
   Future<void> _initRenderer() async {
     try {
       await _remoteRenderer.initialize();
@@ -81,7 +61,34 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _status = 'रेंडरर एरर: $e');
+        setState(() => _status = 'Renderer error: $e');
+      }
+    }
+  }
+
+  Future<void> _startScannerSafely() async {
+    if (_scannerPaused || _connected || !mounted) return;
+    try {
+      final status = await Permission.camera.request();
+      if (!status.isGranted) {
+        if (mounted) {
+          setState(() {
+            _scannerFailed = true;
+            _status = 'Camera permission nahi mili, token se Pair karo';
+          });
+        }
+        return;
+      }
+      await _scannerController.start();
+      if (mounted) {
+        setState(() => _scannerFailed = false);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _scannerFailed = true;
+          _status = 'QR off hai — token paste karke Pair dabao';
+        });
       }
     }
   }
@@ -91,27 +98,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (token.isEmpty || _busy) return;
 
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(token)) {
-      setState(
-        () => _status = 'गलत टोकन फ़ॉर्मैट (32 अक्षर का हेक्स टोकन चाहिए)',
-      );
-      return;
-    }
-
-    User? user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      try {
-        final cred = await FirebaseAuth.instance.signInAnonymously();
-        user = cred.user;
-      } catch (_) {
-        user = null;
-      }
-    }
-
-    final viewerUid = user?.uid;
-    if (viewerUid == null) {
-      if (mounted) {
-        setState(() => _status = 'Firebase Auth उपलब्ध नहीं है');
-      }
+      setState(() => _status = 'Token 32-char hex hona chahiye');
       return;
     }
 
@@ -120,10 +107,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
     if (!mounted) return;
 
-    try {
-      await _scannerController.stop();
-    } catch (_) {}
-
     setState(() {
       _busy = true;
       _activeToken = token;
@@ -131,8 +114,42 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       _connected = false;
       _sessionId = null;
       _scannerPaused = true;
-      _status = 'इनवाइट चेक हो रहा है...';
+      _scannerFailed = true;
+      _status = 'Firebase Auth check ho raha hai...';
     });
+
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
+
+    User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      try {
+        final cred = await FirebaseAuth.instance.signInAnonymously();
+        user = cred.user;
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _status = 'Auth failed: $e';
+          });
+        }
+        return;
+      }
+    }
+
+    final viewerUid = user?.uid;
+    if (viewerUid == null || !mounted) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = 'Firebase Auth unavailable';
+        });
+      }
+      return;
+    }
+
+    setState(() => _status = 'Invite check ho raha hai...');
 
     final invite = await FirebaseSignaling.getJson('pairingInvites/$token');
     if (!mounted) return;
@@ -140,7 +157,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (invite == null) {
       setState(() {
         _busy = false;
-        _status = 'टोकन गलत है या समाप्त हो चुका है';
+        _status = 'Invite nahi mila ya expire ho gaya';
       });
       return;
     }
@@ -149,7 +166,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (DateTime.now().millisecondsSinceEpoch > expiresAt) {
       setState(() {
         _busy = false;
-        _status = 'इनवाइट समाप्त हो चुका है';
+        _status = 'Invite expire ho gaya';
       });
       return;
     }
@@ -169,14 +186,14 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (!ok) {
       setState(() {
         _busy = false;
-        _status = 'रिक्वेस्ट भेजने में एरर (Firebase DB रूल्स चेक करें)';
+        _status = 'Request fail (Firebase DB rules check karo)';
       });
       return;
     }
 
     setState(() {
       _busy = false;
-      _status = 'रिक्वेस्ट भेज दी गई। कैमरा फ़ोन पर Approve करें...';
+      _status = 'Request bhej di. Camera phone par Approve karo...';
     });
 
     _pollTimer = Timer.periodic(
@@ -195,7 +212,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
           _pollTimer?.cancel();
           setState(() {
             _approved = false;
-            _status = 'कैमरा फ़ोन ने पेयरिंग रिजेक्ट कर दी';
+            _status = 'Camera phone ne reject kar diya';
           });
           return;
         }
@@ -203,7 +220,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
         if (status == 'approved' && !_approved) {
           setState(() {
             _approved = true;
-            _status = 'अप्रूव हो गया! लाइव WebRTC जुड़ रहा है...';
+            _status = 'Approved! Live stream dhoondh raha hai...';
           });
         }
 
@@ -215,11 +232,11 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   }
 
   Future<void> _resetConnection() async {
-    final oldConnection = _peerConnection;
+    final oldPc = _peerConnection;
     _peerConnection = null;
 
     try {
-      await oldConnection?.close();
+      await oldPc?.close();
     } catch (_) {}
 
     _remoteRenderer.srcObject = null;
@@ -241,22 +258,21 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
       final sessionId =
           currentSessionRaw is String ? currentSessionRaw : null;
-      if (sessionId == null || sessionId.isEmpty) return;
+      if (sessionId == null || sessionId.isEmpty) {
+        setState(() => _status = 'Approved. Camera par Live icon dabao...');
+        return;
+      }
 
       if (_sessionId != sessionId) {
         await _resetConnection();
         if (!mounted) return;
-
         _sessionId = sessionId;
-        setState(() {
-          _connected = false;
-          _status = 'नया सेशन मिला। कनेक्ट हो रहा है...';
-        });
       }
 
       final sessionPath = 'webrtcSessions/$token/sessions/$sessionId';
       final offerMap = await FirebaseSignaling.getJson('$sessionPath/offer');
       if (!mounted || offerMap == null || offerMap['sdp'] == null) {
+        setState(() => _status = 'Session mila, offer ka wait...');
         return;
       }
 
@@ -269,18 +285,16 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
             _remoteRenderer.srcObject = event.streams.first;
             setState(() {
               _connected = true;
-              _status = 'लाइव स्ट्रीम कनेक्ट हो गई';
+              _status = 'LIVE Connected';
             });
           }
         };
 
         pc.onIceCandidate = (RTCIceCandidate candidate) async {
           if (candidate.candidate == null) return;
-
           final sdpMid = candidate.sdpMid ?? '';
           final sdpMLineIndex = candidate.sdpMLineIndex ?? 0;
           final key = '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
-
           if (_pushedViewerCandidates.add(key)) {
             await FirebaseSignaling.postJson(
               '$sessionPath/viewerCandidates',
@@ -324,12 +338,10 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       final camCandidates = await FirebaseSignaling.getJson(
         '$sessionPath/cameraCandidates',
       );
-
       if (camCandidates != null && _peerConnection != null) {
         for (final entry in camCandidates.entries) {
           if (_seenCameraCandidates.contains(entry.key)) continue;
           if (entry.value is! Map) continue;
-
           final c = Map<String, dynamic>.from(entry.value as Map);
           final candStr = c['candidate'] as String?;
           if (candStr == null || candStr.isEmpty) continue;
@@ -346,7 +358,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _status = 'WebRTC एरर: $e');
+        setState(() => _status = 'WebRTC error: $e');
       }
     } finally {
       _connecting = false;
@@ -355,7 +367,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
 
   void _onBarcodeDetect(BarcodeCapture capture) {
     if (_scannerPaused || _busy) return;
-
     for (final barcode in capture.barcodes) {
       final value = barcode.rawValue;
       if (value != null && value.trim().isNotEmpty) {
@@ -381,9 +392,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Live Pair (QR Scan)'),
-      ),
+      appBar: AppBar(title: const Text('Live Pair')),
       body: Column(
         children: [
           Expanded(
@@ -394,39 +403,49 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                     objectFit:
                         RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
                   )
-                : MobileScanner(
-                    controller: _scannerController,
-                    onDetect: _onBarcodeDetect,
-                    errorBuilder: (context, error, child) {
-                      return Center(
+                : _scannerFailed || _scannerPaused
+                    ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'QR स्कैनर चालू नहीं हो पाया (${error.errorCode.name}).\nनीचे टोकन पेस्ट करके Pair दबाएँ।',
+                                _status,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(color: Colors.amber),
                               ),
-                              const SizedBox(height: 12),
-                              ElevatedButton.icon(
-                                onPressed: () async {
-                                  _scannerPaused = false;
-                                  try {
-                                    await _scannerController.stop();
-                                  } catch (_) {}
-                                  await _startScannerSafely();
-                                },
-                                icon: const Icon(Icons.refresh),
-                                label: const Text('Retry Scanner'),
-                              ),
+                              if (_activeToken != null) ...[
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Session: ${_sessionId ?? 'waiting'}',
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      )
+                    : MobileScanner(
+                        controller: _scannerController,
+                        onDetect: _onBarcodeDetect,
+                        errorBuilder: (context, error, child) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && !_scannerFailed) {
+                              setState(() => _scannerFailed = true);
+                            }
+                          });
+                          return Center(
+                            child: Text(
+                              'QR error (${error.errorCode.name}) — niche token se Pair karo',
+                              style: const TextStyle(color: Colors.amber),
+                            ),
+                          );
+                        },
+                      ),
           ),
           Container(
             padding: const EdgeInsets.all(14),
@@ -438,13 +457,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                   _status,
                   style: const TextStyle(color: Colors.amber, fontSize: 13),
                 ),
-                if (_activeToken != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Session: ${_sessionId ?? 'pending'}',
-                    style: const TextStyle(color: Colors.white54, fontSize: 11),
-                  ),
-                ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -462,11 +474,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                     ElevatedButton(
                       onPressed: _busy
                           ? null
-                          : () {
-                              _scannerPaused = true;
-                              _requestPairing(_tokenController.text);
-                            },
-                      child: const Text('Pair'),
+                          : () => _requestPairing(_tokenController.text),
+                      child: Text(_busy ? '...' : 'Pair'),
                     ),
                   ],
                 ),
