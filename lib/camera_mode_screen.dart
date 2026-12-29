@@ -80,21 +80,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   }
 
   Future<void> _requestMediaPermissions() async {
-    try {
-      if (Platform.isAndroid) {
-        final videosStatus = await Permission.videos.status;
-        if (!videosStatus.isGranted) {
-          await Permission.videos.request();
-        }
-      }
-    } catch (_) {}
+    if (!Platform.isAndroid) return;
 
     try {
-      if (Platform.isAndroid) {
-        final storageStatus = await Permission.storage.status;
-        if (!storageStatus.isGranted) {
-          await Permission.storage.request();
-        }
+      final storageStatus = await Permission.storage.status;
+      if (!storageStatus.isGranted) {
+        await Permission.storage.request();
       }
     } catch (_) {}
   }
@@ -154,14 +145,13 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       });
     }
   }
-
   void _startRequestWatcher() {
     _signalPollTimer?.cancel();
 
     _signalPollTimer = Timer.periodic(
       const Duration(seconds: 2),
       (_) async {
-        if (_checkingRequests || !mounted) return;
+        if (_checkingRequests || !mounted || _livePublishing) return;
         if (FirebaseAuth.instance.currentUser == null) return;
 
         _checkingRequests = true;
@@ -191,10 +181,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               await _showApprovalDialog(viewerUid, requestedAt);
             } else if (status == 'approved') {
               _handledRequests.add(viewerUid);
-              setState(() {
-                _approvedViewerUid = viewerUid;
-                _statusText = 'Viewer approved. Tap Live icon.';
-              });
+              if (mounted) {
+                setState(() {
+                  _approvedViewerUid = viewerUid;
+                  _statusText = 'Viewer approved. Tap Live icon.';
+                });
+              }
             } else if (status == 'rejected') {
               _handledRequests.add(viewerUid);
             }
@@ -343,6 +335,9 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       _sessionId = 'sess_${now}_${Random.secure().nextInt(999999)}';
 
       await _prepareCameraForLive();
+      if (!mounted) return;
+
+      await Future<void>.delayed(const Duration(milliseconds: 350));
       if (!mounted) return;
 
       setState(() => _statusText = 'Starting WebRTC camera...');
@@ -840,6 +835,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       _isBusyWithClip = false;
     }
   }
+
   Future<void> _saveCurrentClip({required bool restartAfter}) async {
     final controller = _controller;
     if (controller == null ||
@@ -1004,27 +1000,57 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       body: Column(
         children: [
           Expanded(
-            child: cameraReady
-                ? CameraPreview(_controller!)
-                : Center(
+            child: _livePublishing
+                ? const Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(20),
+                      padding: EdgeInsets.all(20),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.camera_alt, size: 48),
-                          const SizedBox(height: 12),
-                          Text(_statusText, textAlign: TextAlign.center),
-                          const SizedBox(height: 12),
-                          ElevatedButton.icon(
-                            onPressed: _cameraStarting ? null : _initCamera,
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Retry Camera'),
+                          Icon(
+                            Icons.sensors,
+                            size: 52,
+                            color: Colors.greenAccent,
+                          ),
+                          SizedBox(height: 12),
+                          Text(
+                            'LIVE WebRTC Broadcasting...',
+                            style: TextStyle(
+                              color: Colors.greenAccent,
+                              fontSize: 16,
+                            ),
+                          ),
+                          SizedBox(height: 6),
+                          Text(
+                            'Camera released to WebRTC stream.',
+                            style: TextStyle(color: Colors.white70),
                           ),
                         ],
                       ),
                     ),
-                  ),
+                  )
+                : cameraReady
+                    ? CameraPreview(_controller!)
+                    : Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.camera_alt, size: 48),
+                              const SizedBox(height: 12),
+                              Text(_statusText, textAlign: TextAlign.center),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed:
+                                    _cameraStarting ? null : _initCamera,
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Retry Camera'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
           ),
           Container(
             padding: const EdgeInsets.all(14),
