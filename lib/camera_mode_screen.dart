@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+
 import 'package:camera/camera.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
 import 'firebase_signaling.dart';
 import 'main.dart';
 import 'playback_screen.dart';
@@ -22,6 +24,7 @@ class CameraModeScreen extends StatefulWidget {
 
 class _CameraModeScreenState extends State<CameraModeScreen> {
   CameraController? _controller;
+
   bool _isRecording = false;
   bool _dimScreen = false;
   bool _motionSensorOn = false;
@@ -29,21 +32,28 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   bool _isBusyWithClip = false;
   bool _livePublishing = false;
   bool _checkingRequests = false;
+  bool _cameraStarting = false;
+  bool _cameraReleasedForLive = false;
 
   late final String _inviteToken;
-  late final String _sessionId;
+  String _sessionId = '';
+
   String? _approvedViewerUid;
+
   final Set<String> _handledRequests = {};
+  final Set<String> _pushedCameraCandidates = {};
 
   Timer? _loopTimer;
   Timer? _motionIdleTimer;
   Timer? _signalPollTimer;
+
   Uint8List? _previousSample;
-  DateTime _lastFrameCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  DateTime _lastFrameCheck =
+      DateTime.fromMillisecondsSinceEpoch(0);
 
   RTCPeerConnection? _peerConnection;
   MediaStream? _localStream;
-  final Set<String> _pushedCameraCandidates = {};
 
   String _statusText = 'Starting camera...';
   String _lastSavedPath = '';
@@ -51,180 +61,276 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   @override
   void initState() {
     super.initState();
+
     _inviteToken = _generateHexToken32();
-    _sessionId = 'sess_${DateTime.now().millisecondsSinceEpoch}';
+
     WakelockPlus.enable();
-    _initInviteAndCamera();
+
+    // Camera ko Firebase network se independent start karo.
+    _initCamera();
+
+    // Pairing invite alag se publish karo.
+    _initInvite();
   }
 
   String _generateHexToken32() {
     final rnd = Random.secure();
     final buf = StringBuffer();
+
     for (int i = 0; i < 32; i++) {
       buf.write(rnd.nextInt(16).toRadixString(16));
     }
+
     return buf.toString();
   }
 
-  Future<void> _initInviteAndCamera() async {
+  Future<void> _initInvite() async {
     User? user = FirebaseAuth.instance.currentUser;
+
     if (user == null) {
       try {
-        final cred = await FirebaseAuth.instance.signInAnonymously();
-        user = cred.user;
-      } catch (_) {
-        user = null;
+        final credential =
+            await FirebaseAuth.instance.signInAnonymously();
+        user = credential.user;
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _statusText = 'Camera ready. Firebase login failed.';
+          });
+        }
+        return;
       }
     }
 
     final uid = user?.uid;
-    if (uid != null) {
-      final expiresAt =
-          DateTime.now().millisecondsSinceEpoch + (24 * 3600 * 1000);
-      final ok = await FirebaseSignaling.putJson(
-        'pairingInvites/$_inviteToken',
-        {
-          'cameraUid': uid,
-          'expiresAt': expiresAt,
-          'status': 'waiting',
-        },
-      );
-      if (!ok && mounted) {
-        setState(
-            () => _statusText = 'Invite publish failed (check rules/auth)');
+
+    if (uid == null) {
+      if (mounted) {
+        setState(() {
+          _statusText = 'Camera ready. Authentication unavailable.';
+        });
       }
-    } else if (mounted) {
-      setState(() => _statusText = 'Auth unavailable (local recording only)');
+      return;
     }
 
-    await _initCamera();
-    _startRequestWatcher();
+    final expiresAt =
+        DateTime.now().millisecondsSinceEpoch +
+        (24 * 60 * 60 * 1000);
+
+    final ok = await FirebaseSignaling.putJson(
+      'pairingInvites/$_inviteToken',
+      {
+        'cameraUid': uid,
+        'expiresAt': expiresAt,
+        'status': 'waiting',
+      },
+    );
+
+    if (!mounted) return;
+
+    if (ok) {
+      _startRequestWatcher();
+
+      if (_controller?.value.isInitialized == true) {
+        setState(() {
+          _statusText = 'Camera ready. QR pairing available.';
+        });
+      }
+    } else {
+      setState(() {
+        _statusText =
+            'Camera ready. Invite publish failed - check Firebase.';
+      });
+    }
   }
 
   void _startRequestWatcher() {
     _signalPollTimer?.cancel();
-    _signalPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (_checkingRequests || !mounted) return;
-      if (FirebaseAuth.instance.currentUser == null) return;
 
-      _checkingRequests = true;
-      try {
-        final reqs =
-            await FirebaseSignaling.getJson('pairingRequests/$_inviteToken');
-        if (reqs == null || !mounted) return;
+    _signalPollTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) async {
+        if (_checkingRequests || !mounted) return;
 
-        for (final entry in reqs.entries) {
-          final viewerUid = entry.key;
-          if (_handledRequests.contains(viewerUid)) continue;
-
-          final rawValue = entry.value;
-          if (rawValue is! Map) continue;
-          final data = Map<String, dynamic>.from(rawValue);
-
-          final status = data['status'] as String?;
-          final requestedAtRaw = data['requestedAt'];
-          final requestedAt =
-              requestedAtRaw is num ? requestedAtRaw.toInt() : null;
-
-          if (status == 'approval_pending' && requestedAt != null) {
-            _handledRequests.add(viewerUid);
-            await _showApprovalDialog(viewerUid, requestedAt);
-          } else if (status == 'approved') {
-            _handledRequests.add(viewerUid);
-            if (mounted) {
-              setState(() => _approvedViewerUid = viewerUid);
-            } else {
-              _approvedViewerUid = viewerUid;
-            }
-          } else if (status == 'rejected') {
-            _handledRequests.add(viewerUid);
-          }
+        if (FirebaseAuth.instance.currentUser == null) {
+          return;
         }
-      } catch (_) {
-      } finally {
-        _checkingRequests = false;
-      }
-    });
+
+        _checkingRequests = true;
+
+        try {
+          final requests = await FirebaseSignaling.getJson(
+            'pairingRequests/$_inviteToken',
+          );
+
+          if (requests == null || !mounted) return;
+
+          for (final entry in requests.entries) {
+            final viewerUid = entry.key;
+
+            if (_handledRequests.contains(viewerUid)) {
+              continue;
+            }
+
+            final rawValue = entry.value;
+
+            if (rawValue is! Map) continue;
+
+            final data =
+                Map<String, dynamic>.from(rawValue);
+
+            final status = data['status'] as String?;
+
+            final requestedAtRaw = data['requestedAt'];
+
+            final requestedAt =
+                requestedAtRaw is num
+                    ? requestedAtRaw.toInt()
+                    : null;
+
+            if (status == 'approval_pending' &&
+                requestedAt != null) {
+              _handledRequests.add(viewerUid);
+
+              await _showApprovalDialog(
+                viewerUid,
+                requestedAt,
+              );
+            } else if (status == 'approved') {
+              _handledRequests.add(viewerUid);
+
+              setState(() {
+                _approvedViewerUid = viewerUid;
+                _statusText = 'Viewer approved. Tap Live icon.';
+              });
+            } else if (status == 'rejected') {
+              _handledRequests.add(viewerUid);
+            }
+          }
+        } catch (_) {
+          // Temporary network errors are retried next time.
+        } finally {
+          _checkingRequests = false;
+        }
+      },
+    );
   }
 
-  Future<void> _showApprovalDialog(String viewerUid, int requestedAt) async {
+  Future<void> _showApprovalDialog(
+    String viewerUid,
+    int requestedAt,
+  ) async {
     if (!mounted) return;
+
     final approved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: const Text('Viewer Pair Request'),
-        content: Text('Allow viewer ($viewerUid) to watch live?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Reject'),
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Viewer Pair Request'),
+          content: Text(
+            'Allow viewer ($viewerUid) to watch live?',
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Approve'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, false);
+              },
+              child: const Text('Reject'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('Approve'),
+            ),
+          ],
+        );
+      },
     );
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
+
     if (uid == null) return;
 
-    final decision = approved == true ? 'approved' : 'rejected';
-    await FirebaseSignaling.putJson('pairingRequests/$_inviteToken/$viewerUid', {
-      'viewerUid': viewerUid,
-      'status': decision,
-      'requestedAt': requestedAt,
-      'reviewedAt': DateTime.now().millisecondsSinceEpoch,
-    });
+    final decision =
+        approved == true ? 'approved' : 'rejected';
+
+    await FirebaseSignaling.putJson(
+      'pairingRequests/$_inviteToken/$viewerUid',
+      {
+        'viewerUid': viewerUid,
+        'status': decision,
+        'requestedAt': requestedAt,
+        'reviewedAt':
+            DateTime.now().millisecondsSinceEpoch,
+      },
+    );
 
     if (approved == true) {
       _approvedViewerUid = viewerUid;
+
       if (mounted) {
-        setState(() => _statusText = 'Viewer approved. Tap Live icon.');
+        setState(() {
+          _statusText = 'Viewer approved. Tap Live icon.';
+        });
       }
     }
   }
 
   void _showQrDialog() {
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Shop Camera QR'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 210,
-              height: 210,
-              child: Container(
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Shop Camera QR'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 226,
+                height: 226,
                 color: Colors.white,
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(10),
                 child: QrImageView(
                   data: _inviteToken,
                   version: QrVersions.auto,
-                  size: 190,
+                  size: 206,
+                  backgroundColor: Colors.white,
+                  errorCorrectionLevel: QrErrorCorrectLevel.M,
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Token: ${_inviteToken.substring(0, 10)}...',
-              style: const TextStyle(fontSize: 12),
+              const SizedBox(height: 12),
+              const Text(
+                'Pairing token',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 5),
+              SelectableText(
+                _inviteToken,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Token is valid only while the invite exists.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Close'),
             ),
           ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
-
   Future<void> _toggleLiveBroadcast() async {
     if (_livePublishing) {
       await _stopLiveBroadcast();
@@ -232,218 +338,438 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     }
 
     final uid = FirebaseAuth.instance.currentUser?.uid;
+
     if (uid == null) {
-      setState(() => _statusText = 'Auth not ready');
+      if (mounted) {
+        setState(() {
+          _statusText = 'Firebase authentication not ready.';
+        });
+      }
+      return;
+    }
+
+    if (_approvedViewerUid == null) {
+      if (mounted) {
+        setState(() {
+          _statusText = 'Approve a viewer before starting LIVE.';
+        });
+      }
       return;
     }
 
     try {
       setState(() {
         _livePublishing = true;
-        _statusText = 'Starting WebRTC session...';
+        _statusText = 'Preparing camera for LIVE...';
       });
 
+      // Every LIVE attempt gets a fresh session ID.
       final now = DateTime.now().millisecondsSinceEpoch;
-      final sessionPath = 'webrtcSessions/$_inviteToken/sessions/$_sessionId';
+      _sessionId =
+          'sess_${now}_${Random.secure().nextInt(999999)}';
+
+      await _prepareCameraForLive();
+
+      if (!mounted) return;
+
+      setState(() {
+        _statusText = 'Starting WebRTC camera...';
+      });
+
+      // WebRTC now gets exclusive access to the camera.
+      _localStream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': {
+          'facingMode': 'environment',
+          'width': {'ideal': 640},
+          'height': {'ideal': 480},
+          'frameRate': {'ideal': 20},
+        },
+      });
+
+      final sessionPath =
+          'webrtcSessions/$_inviteToken/sessions/$_sessionId';
+
+      final sessionSaved = await FirebaseSignaling.putJson(
+        sessionPath,
+        {
+          'sessionId': _sessionId,
+          'createdAt': now,
+          'cameraUid': uid,
+          'viewerUid': _approvedViewerUid,
+        },
+      );
+
+      if (!sessionSaved) {
+        throw Exception('Could not create WebRTC session in Firebase.');
+      }
+
       await FirebaseSignaling.putJson(
         'webrtcSessions/$_inviteToken/currentSessionId',
         _sessionId,
       );
-      await FirebaseSignaling.putJson(sessionPath, {
-        'sessionId': _sessionId,
-        'createdAt': now,
-      });
 
-      _localStream = await navigator.mediaDevices.getUserMedia({
-        'video': {'facingMode': 'environment', 'width': 640, 'height': 480},
-        'audio': true,
-      });
+      _peerConnection =
+          await createPeerConnection(kFreeRtcConfig);
 
-      _peerConnection = await createPeerConnection(kFreeRtcConfig);
       for (final track in _localStream!.getTracks()) {
         await _peerConnection!.addTrack(track, _localStream!);
       }
 
-      _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) async {
+      _pushedCameraCandidates.clear();
+
+      _peerConnection!.onIceCandidate =
+          (RTCIceCandidate candidate) async {
         if (candidate.candidate == null) return;
+
         final sdpMid = candidate.sdpMid ?? '';
         final sdpMLineIndex = candidate.sdpMLineIndex ?? 0;
-        final key = '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
+
+        final key =
+            '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
+
         if (_pushedCameraCandidates.add(key)) {
-          await FirebaseSignaling.postJson('$sessionPath/cameraCandidates', {
-            'sdpMid': sdpMid,
-            'sdpMLineIndex': sdpMLineIndex,
-            'candidate': candidate.candidate,
-            'senderUid': uid,
-          });
+          await FirebaseSignaling.postJson(
+            '$sessionPath/cameraCandidates',
+            {
+              'sdpMid': sdpMid,
+              'sdpMLineIndex': sdpMLineIndex,
+              'candidate': candidate.candidate,
+              'senderUid': uid,
+            },
+          );
         }
       };
 
       final offer = await _peerConnection!.createOffer();
+
       await _peerConnection!.setLocalDescription(offer);
-      await FirebaseSignaling.putJson('$sessionPath/offer', {
-        'type': 'offer',
-        'sdp': offer.sdp,
-        'senderUid': uid,
-        'createdAt': DateTime.now().millisecondsSinceEpoch,
+
+      final offerSaved = await FirebaseSignaling.putJson(
+        '$sessionPath/offer',
+        {
+          'type': 'offer',
+          'sdp': offer.sdp,
+          'senderUid': uid,
+          'createdAt': DateTime.now().millisecondsSinceEpoch,
+        },
+      );
+
+      if (!offerSaved) {
+        throw Exception('Could not publish WebRTC offer.');
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _statusText = 'LIVE started. Waiting for viewer...';
       });
 
       final Set<String> seenViewerCandidates = {};
       bool answerApplied = false;
+      bool polling = false;
 
       _signalPollTimer?.cancel();
-      _signalPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-        if (!_livePublishing || _peerConnection == null) return;
 
-        final reqs =
-            await FirebaseSignaling.getJson('pairingRequests/$_inviteToken');
-        if (reqs != null) {
-          for (final entry in reqs.entries) {
-            final vUid = entry.key;
-            if (_handledRequests.contains(vUid)) continue;
-            if (entry.value is Map) {
-              final d = Map<String, dynamic>.from(entry.value as Map);
-              if (d['status'] == 'approval_pending' && d['requestedAt'] is num) {
-                _handledRequests.add(vUid);
-                await _showApprovalDialog(
-                  vUid,
-                  (d['requestedAt'] as num).toInt(),
+      _signalPollTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) async {
+          if (!_livePublishing ||
+              _peerConnection == null ||
+              polling) {
+            return;
+          }
+
+          polling = true;
+
+          try {
+            if (!answerApplied) {
+              final answerMap =
+                  await FirebaseSignaling.getJson(
+                '$sessionPath/answer',
+              );
+
+              if (answerMap != null &&
+                  answerMap['sdp'] is String) {
+                await _peerConnection!.setRemoteDescription(
+                  RTCSessionDescription(
+                    answerMap['sdp'] as String,
+                    answerMap['type'] as String? ?? 'answer',
+                  ),
+                );
+
+                answerApplied = true;
+
+                if (mounted) {
+                  setState(() {
+                    _statusText = 'Viewer connected (LIVE).';
+                  });
+                }
+              }
+            }
+
+            final candidates =
+                await FirebaseSignaling.getJson(
+              '$sessionPath/viewerCandidates',
+            );
+
+            if (candidates != null &&
+                _peerConnection != null) {
+              for (final entry in candidates.entries) {
+                if (!seenViewerCandidates.add(entry.key)) {
+                  continue;
+                }
+
+                if (entry.value is! Map) continue;
+
+                final candidateData =
+                    Map<String, dynamic>.from(entry.value as Map);
+
+                final candidateText =
+                    candidateData['candidate'] as String?;
+
+                if (candidateText == null ||
+                    candidateText.isEmpty) {
+                  continue;
+                }
+
+                await _peerConnection!.addCandidate(
+                  RTCIceCandidate(
+                    candidateText,
+                    candidateData['sdpMid'] as String?,
+                    (candidateData['sdpMLineIndex'] as num?)
+                        ?.toInt() ?? 0,
+                  ),
                 );
               }
             }
+          } catch (_) {
+            // Retry on the next poll.
+          } finally {
+            polling = false;
           }
-        }
-
-        if (!answerApplied) {
-          final answerMap =
-              await FirebaseSignaling.getJson('$sessionPath/answer');
-          if (answerMap != null && answerMap['sdp'] != null) {
-            await _peerConnection!.setRemoteDescription(
-              RTCSessionDescription(
-                answerMap['sdp'] as String,
-                answerMap['type'] as String? ?? 'answer',
-              ),
-            );
-            answerApplied = true;
-            if (mounted) {
-              setState(() => _statusText = 'Viewer connected (Live)');
-            }
-          }
-        }
-
-        final candidates =
-            await FirebaseSignaling.getJson('$sessionPath/viewerCandidates');
-        if (candidates != null) {
-          for (final entry in candidates.entries) {
-            if (seenViewerCandidates.add(entry.key) && entry.value is Map) {
-              final c = Map<String, dynamic>.from(entry.value as Map);
-              await _peerConnection!.addCandidate(
-                RTCIceCandidate(
-                  c['candidate'] as String? ?? '',
-                  c['sdpMid'] as String? ?? '',
-                  (c['sdpMLineIndex'] as num?)?.toInt() ?? 0,
-                ),
-              );
-            }
-          }
-        }
-      });
+        },
+      );
     } catch (e) {
       await _stopLiveBroadcast();
+
       if (mounted) {
-        setState(() => _statusText = 'Live error: $e');
+        setState(() {
+          _statusText = 'LIVE error: $e';
+        });
       }
+    }
+  }
+
+  Future<void> _prepareCameraForLive() async {
+    _loopTimer?.cancel();
+    _motionIdleTimer?.cancel();
+
+    await _stopMotionDetectionStream();
+
+    final controller = _controller;
+
+    if (controller != null) {
+      try {
+        if (controller.value.isRecordingVideo) {
+          await _saveCurrentClip(restartAfter: false);
+        }
+      } catch (_) {}
+
+      try {
+        await controller.dispose();
+      } catch (_) {}
+
+      _controller = null;
+    }
+
+    _cameraReleasedForLive = true;
+
+    if (mounted) {
+      setState(() {
+        _isRecording = false;
+        _statusText = 'Camera released. Starting LIVE...';
+      });
     }
   }
 
   Future<void> _stopLiveBroadcast() async {
+    _signalPollTimer?.cancel();
+    _signalPollTimer = null;
+
     _pushedCameraCandidates.clear();
+
     try {
       await _peerConnection?.close();
     } catch (_) {}
+
     _peerConnection = null;
 
     try {
-      _localStream?.getTracks().forEach((t) => t.stop());
-      await _localStream?.dispose();
+      if (_localStream != null) {
+        for (final track in _localStream!.getTracks()) {
+          try {
+            await track.stop();
+          } catch (_) {}
+        }
+
+        await _localStream!.dispose();
+      }
     } catch (_) {}
+
     _localStream = null;
 
-    if (mounted) {
-      setState(() {
-        _livePublishing = false;
-        _statusText = 'Live stopped (recording safe)';
-      });
-    }
-    _startRequestWatcher();
-  }
-  Future<void> _initCamera() async {
-    try {
-      final camStatus = await Permission.camera.request();
-      await Permission.microphone.request();
+    if (!mounted) return;
 
-      if (!camStatus.isGranted) {
+    setState(() {
+      _livePublishing = false;
+      _statusText = 'LIVE stopped. Restarting camera...';
+    });
+
+    if (_cameraReleasedForLive) {
+      _cameraReleasedForLive = false;
+      await _initCamera();
+    } else {
+      _startRequestWatcher();
+    }
+  }
+
+  Future<void> _initCamera() async {
+    if (_cameraStarting) return;
+
+    _cameraStarting = true;
+
+    try {
+      final cameraStatus =
+          await Permission.camera.request();
+
+      if (!cameraStatus.isGranted) {
         if (mounted) {
-          setState(() =>
-              _statusText = 'Camera permission denied. Allow in Settings.');
+          setState(() {
+            _statusText =
+                'Camera permission denied. Allow it in Settings.';
+          });
         }
         return;
       }
 
+      // Microphone permission is optional for local video recording.
+      final microphoneStatus =
+          await Permission.microphone.request();
+
       if (cameras.isEmpty) {
         cameras = await availableCameras();
       }
+
       if (cameras.isEmpty) {
-        if (mounted) setState(() => _statusText = 'No camera found!');
+        if (mounted) {
+          setState(() {
+            _statusText = 'No camera found on this phone.';
+          });
+        }
         return;
       }
 
+      CameraDescription selectedCamera = cameras.first;
+
+      for (final camera in cameras) {
+        if (camera.lensDirection ==
+            CameraLensDirection.back) {
+          selectedCamera = camera;
+          break;
+        }
+      }
+
       final controller = CameraController(
-        cameras[0],
+        selectedCamera,
         ResolutionPreset.medium,
-        enableAudio: true,
+        enableAudio: microphoneStatus.isGranted,
+        imageFormatGroup: ImageFormatGroup.yuv420,
       );
+
       _controller = controller;
+
       await controller.initialize();
 
       if (!mounted) return;
-      setState(() => _statusText = 'Ready to record');
-      await _startContinuousLoop();
+
+      setState(() {
+        _statusText = 'Camera ready.';
+      });
+
+      if (_motionSensorOn) {
+        await _startMotionDetectionStream();
+      } else {
+        await _startContinuousLoop();
+      }
     } catch (e) {
       if (mounted) {
-        setState(() => _statusText = 'Camera error: $e');
+        setState(() {
+          _statusText = 'Camera error: $e';
+        });
       }
+    } finally {
+      _cameraStarting = false;
     }
   }
 
   Future<void> _startContinuousLoop() async {
-    if (_controller == null || !_controller!.value.isInitialized) return;
-    if (_isBusyWithClip) return;
+    final controller = _controller;
 
-    if (!_controller!.value.isRecordingVideo) {
-      await _controller!.startVideoRecording();
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        _livePublishing ||
+        _isBusyWithClip) {
+      return;
     }
 
-    setState(() {
-      _isRecording = true;
-      _statusText = _motionSensorOn
-          ? 'Motion sensor ON - recording on motion'
-          : 'Continuous recording active...';
-    });
+    if (_isStreamingFrames) {
+      await _stopMotionDetectionStream();
+    }
 
-    _loopTimer?.cancel();
-    _loopTimer = Timer.periodic(const Duration(minutes: 5), (timer) async {
-      if (_isRecording && !_motionSensorOn) {
-        await _saveCurrentClip(restartAfter: true);
+    try {
+      if (!controller.value.isRecordingVideo) {
+        await controller.startVideoRecording();
       }
-    });
+
+      if (!mounted) return;
+
+      setState(() {
+        _isRecording = true;
+        _statusText = 'Continuous recording active...';
+      });
+
+      _loopTimer?.cancel();
+
+      _loopTimer = Timer.periodic(
+        const Duration(minutes: 5),
+        (_) async {
+          if (_isRecording &&
+              !_motionSensorOn &&
+              !_livePublishing) {
+            await _saveCurrentClip(restartAfter: true);
+          }
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isRecording = false;
+          _statusText = 'Recording start error: $e';
+        });
+      }
+    }
   }
 
   Future<void> _toggleMotionSensor(bool enabled) async {
-    setState(() {
-      _motionSensorOn = enabled;
-      _previousSample = null;
-    });
+    if (_livePublishing) return;
+
+    if (mounted) {
+      setState(() {
+        _motionSensorOn = enabled;
+        _previousSample = null;
+      });
+    }
 
     if (enabled) {
       await _startMotionDetectionStream();
@@ -455,104 +781,196 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   }
 
   Future<void> _startMotionDetectionStream() async {
-    if (_controller == null || !_controller!.value.isInitialized) return;
-    if (_isStreamingFrames) return;
+    final controller = _controller;
+
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        _livePublishing ||
+        _isStreamingFrames) {
+      return;
+    }
 
     _loopTimer?.cancel();
 
     try {
-      if (_controller!.value.isRecordingVideo) {
+      if (controller.value.isRecordingVideo) {
         await _saveCurrentClip(restartAfter: false);
       }
 
+      if (!mounted) return;
+
       _isStreamingFrames = true;
+
       setState(() {
         _isRecording = false;
         _statusText = 'Motion sensor active - waiting...';
       });
 
-      await _controller!.startImageStream((CameraImage image) async {
-        if (!_motionSensorOn || _isBusyWithClip) return;
-
-        final now = DateTime.now();
-        if (now.difference(_lastFrameCheck).inMilliseconds < 600) return;
-        _lastFrameCheck = now;
-
-        final sample = _buildFrameSample(image);
-        if (sample.isEmpty) return;
-
-        if (_previousSample != null) {
-          final diffScore = _calculateDiff(_previousSample!, sample);
-          if (diffScore > 14.0) {
-            await _onMotionDetected();
+      await controller.startImageStream(
+        (CameraImage image) async {
+          if (!_motionSensorOn ||
+              _isBusyWithClip ||
+              _livePublishing) {
+            return;
           }
-        }
-        _previousSample = sample;
-      });
-    } catch (_) {
+
+          final now = DateTime.now();
+
+          if (now.difference(_lastFrameCheck)
+                  .inMilliseconds <
+              600) {
+            return;
+          }
+
+          _lastFrameCheck = now;
+
+          final sample = _buildFrameSample(image);
+
+          if (sample.isEmpty) return;
+
+          if (_previousSample != null) {
+            final diffScore = _calculateDiff(
+              _previousSample!,
+              sample,
+            );
+
+            if (diffScore > 14.0) {
+              await _onMotionDetected();
+            }
+          }
+
+          _previousSample = sample;
+        },
+      );
+    } catch (e) {
       _isStreamingFrames = false;
+
+      if (mounted) {
+        setState(() {
+          _statusText = 'Motion sensor error: $e';
+        });
+      }
+
       await _startContinuousLoop();
     }
   }
-
   Future<void> _stopMotionDetectionStream() async {
-    if (!_isStreamingFrames || _controller == null) return;
+    final controller = _controller;
+
+    if (!_isStreamingFrames || controller == null) return;
+
     try {
-      await _controller!.stopImageStream();
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
     } catch (_) {}
+
     _isStreamingFrames = false;
   }
 
   Uint8List _buildFrameSample(CameraImage image) {
-    final plane = image.planes.first;
-    final bytes = plane.bytes;
+    if (image.planes.isEmpty) {
+      return Uint8List(0);
+    }
+
+    final bytes = image.planes.first.bytes;
+
+    if (bytes.isEmpty) {
+      return Uint8List(0);
+    }
+
     final step = (bytes.length ~/ 400).clamp(1, 500);
     final sampled = <int>[];
-    for (int i = 0; i < bytes.length && sampled.length < 400; i += step) {
+
+    for (int i = 0;
+        i < bytes.length && sampled.length < 400;
+        i += step) {
       sampled.add(bytes[i]);
     }
+
     return Uint8List.fromList(sampled);
   }
 
   double _calculateDiff(Uint8List a, Uint8List b) {
-    final len = a.length < b.length ? a.length : b.length;
-    if (len == 0) return 0;
+    final length = a.length < b.length ? a.length : b.length;
+
+    if (length == 0) return 0;
+
     double sum = 0;
-    for (int i = 0; i < len; i++) {
+
+    for (int i = 0; i < length; i++) {
       sum += (a[i] - b[i]).abs();
     }
-    return sum / len;
+
+    return sum / length;
   }
 
   Future<void> _onMotionDetected() async {
-    _motionIdleTimer?.cancel();
-    _motionIdleTimer = Timer(const Duration(seconds: 15), () async {
-      if (_motionSensorOn && _isRecording && !_isBusyWithClip) {
-        await _saveCurrentClip(restartAfter: false);
-        if (mounted) {
-          setState(() {
-            _isRecording = false;
-            _statusText = 'Motion stopped, clip saved.';
-          });
-        }
-      }
-    });
+    if (!_motionSensorOn ||
+        _livePublishing ||
+        _isBusyWithClip ||
+        _controller == null) {
+      return;
+    }
 
-    if (_isRecording || _isBusyWithClip || _controller == null) return;
+    _motionIdleTimer?.cancel();
+
+    _motionIdleTimer = Timer(
+      const Duration(seconds: 15),
+      () async {
+        if (!_motionSensorOn ||
+            !_isRecording ||
+            _isBusyWithClip ||
+            !mounted) {
+          return;
+        }
+
+        await _saveCurrentClip(restartAfter: false);
+
+        if (!mounted) return;
+
+        setState(() {
+          _isRecording = false;
+          _statusText = 'Motion stopped. Clip saved. Waiting...';
+        });
+
+        // Resume image analysis after saving the motion clip.
+        if (_motionSensorOn && !_livePublishing) {
+          await _startMotionDetectionStream();
+        }
+      },
+    );
+
+    if (_isRecording) return;
+
+    final controller = _controller;
+
+    if (controller == null ||
+        !controller.value.isInitialized) {
+      return;
+    }
 
     _isBusyWithClip = true;
+
     try {
       if (_isStreamingFrames) {
-        await _controller!.stopImageStream();
-        _isStreamingFrames = false;
+        await _stopMotionDetectionStream();
       }
-      if (!_controller!.value.isRecordingVideo) {
-        await _controller!.startVideoRecording();
+
+      if (!controller.value.isRecordingVideo) {
+        await controller.startVideoRecording();
       }
+
       if (mounted) {
         setState(() {
           _isRecording = true;
           _statusText = 'Motion detected! Recording...';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusText = 'Motion recording error: $e';
         });
       }
     } finally {
@@ -560,33 +978,61 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     }
   }
 
-  Future<void> _saveCurrentClip({required bool restartAfter}) async {
-    if (_controller == null || !_controller!.value.isRecordingVideo) return;
-    if (_isBusyWithClip) return;
+  Future<void> _saveCurrentClip({
+    required bool restartAfter,
+  }) async {
+    final controller = _controller;
+
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        !controller.value.isRecordingVideo ||
+        _isBusyWithClip) {
+      return;
+    }
 
     _isBusyWithClip = true;
+
     try {
-      final XFile tempFile = await _controller!.stopVideoRecording();
-      final saveDir = await getShyamSaveDirectory();
+      final XFile tempFile =
+          await controller.stopVideoRecording();
+
+      final saveDirectory =
+          await getShyamSaveDirectory();
+
       final stamp = DateTime.now()
           .toIso8601String()
           .replaceAll(':', '-')
           .split('.')[0];
-      final targetFile = File('${saveDir.path}/ShyamCCTV_$stamp.mp4');
+
+      final targetFile = File(
+        '${saveDirectory.path}/ShyamCCTV_$stamp.mp4',
+      );
 
       await File(tempFile.path).copy(targetFile.path);
+
       try {
         await File(tempFile.path).delete();
       } catch (_) {}
 
       if (!mounted) return;
+
       setState(() {
         _lastSavedPath = targetFile.path;
-        _statusText = 'Saved: Movies/ShyamCCTV_Recordings';
+        _statusText =
+            'Saved: Movies/ShyamCCTV_Recordings';
       });
 
-      if (restartAfter && _isRecording) {
-        await _controller!.startVideoRecording();
+      if (restartAfter &&
+          _isRecording &&
+          !_livePublishing &&
+          !controller.value.isRecordingVideo) {
+        await controller.startVideoRecording();
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusText = 'Clip save error: $e';
+        });
       }
     } finally {
       _isBusyWithClip = false;
@@ -596,13 +1042,17 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   Future<void> _stopAndSave() async {
     _loopTimer?.cancel();
     _motionIdleTimer?.cancel();
+
     await _stopMotionDetectionStream();
+
     await _saveCurrentClip(restartAfter: false);
 
     if (!mounted) return;
+
     setState(() {
       _motionSensorOn = false;
       _isRecording = false;
+      _previousSample = null;
       _statusText = 'Recording stopped and saved.';
     });
   }
@@ -612,13 +1062,30 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     _loopTimer?.cancel();
     _motionIdleTimer?.cancel();
     _signalPollTimer?.cancel();
-    _peerConnection?.close().catchError((_) {});
-    _localStream?.dispose().catchError((_) {});
-    if (_isStreamingFrames) {
-      _controller?.stopImageStream().catchError((_) {});
+
+    try {
+      _peerConnection?.close();
+    } catch (_) {}
+
+    try {
+      _localStream?.getTracks().forEach((track) {
+        track.stop();
+      });
+      _localStream?.dispose();
+    } catch (_) {}
+
+    final controller = _controller;
+
+    if (controller != null) {
+      if (_isStreamingFrames) {
+        controller.stopImageStream().catchError((_) {});
+      }
+
+      controller.dispose();
     }
-    _controller?.dispose();
+
     WakelockPlus.disable();
+
     super.dispose();
   }
 
@@ -626,19 +1093,31 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   Widget build(BuildContext context) {
     if (_dimScreen) {
       return GestureDetector(
-        onDoubleTap: () => setState(() => _dimScreen = false),
+        onDoubleTap: () {
+          setState(() {
+            _dimScreen = false;
+          });
+        },
         child: const Scaffold(
           backgroundColor: Colors.black,
           body: Center(
             child: Text(
-              'ShyamCCTV Recording Active\nDouble tap to restore screen',
+              'ShyamCCTV Recording Active\n'
+              'Double tap to restore screen',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white24),
+              style: TextStyle(
+                color: Colors.white24,
+                fontSize: 15,
+              ),
             ),
           ),
         ),
       );
     }
+
+    final cameraReady =
+        _controller != null &&
+        _controller!.value.isInitialized;
 
     return Scaffold(
       appBar: AppBar(
@@ -646,8 +1125,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         actions: [
           IconButton(
             icon: Icon(
-              _livePublishing ? Icons.sensors : Icons.sensors_off,
-              color: _livePublishing ? Colors.greenAccent : null,
+              _livePublishing
+                  ? Icons.sensors
+                  : Icons.sensors_off,
+              color: _livePublishing
+                  ? Colors.greenAccent
+                  : null,
             ),
             tooltip: 'Live Broadcast',
             onPressed: _toggleLiveBroadcast,
@@ -663,22 +1146,52 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const PlaybackListScreen()),
+                MaterialPageRoute(
+                  builder: (_) => const PlaybackListScreen(),
+                ),
               );
             },
           ),
           Switch(
             value: _motionSensorOn,
-            onChanged: _toggleMotionSensor,
+            onChanged: _livePublishing
+                ? null
+                : _toggleMotionSensor,
           ),
         ],
       ),
       body: Column(
         children: [
           Expanded(
-            child: _controller != null && _controller!.value.isInitialized
+            child: cameraReady
                 ? CameraPreview(_controller!)
-                : Center(child: Text(_statusText)),
+                : Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.camera_alt,
+                            size: 48,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            _statusText,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            onPressed: _cameraStarting
+                                ? null
+                                : _initCamera,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Retry Camera'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
           Container(
             padding: const EdgeInsets.all(14),
@@ -687,37 +1200,61 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '$_statusText${_approvedViewerUid != null ? ' • Approved' : ''}',
-                  style:
-                      const TextStyle(color: Colors.greenAccent, fontSize: 13),
+                  '$_statusText'
+                  '${_approvedViewerUid != null ? ' • Approved' : ''}',
+                  style: const TextStyle(
+                    color: Colors.greenAccent,
+                    fontSize: 13,
+                  ),
                 ),
                 if (_lastSavedPath.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
                     _lastSavedPath,
-                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.white70,
+                    ),
                   ),
                 ],
                 const SizedBox(height: 10),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  mainAxisAlignment:
+                      MainAxisAlignment.spaceEvenly,
                   children: [
                     ElevatedButton.icon(
-                      onPressed:
-                          _isRecording ? _stopAndSave : _startContinuousLoop,
+                      onPressed: !cameraReady || _livePublishing
+                          ? null
+                          : _isRecording
+                              ? _stopAndSave
+                              : _motionSensorOn
+                                  ? _startMotionDetectionStream
+                                  : _startContinuousLoop,
                       icon: Icon(
-                        _isRecording ? Icons.stop : Icons.fiber_manual_record,
+                        _isRecording
+                            ? Icons.stop
+                            : Icons.fiber_manual_record,
                         size: 18,
                       ),
-                      label: Text(_isRecording ? 'Stop & Save' : 'Start'),
+                      label: Text(
+                        _isRecording ? 'Stop & Save' : 'Start',
+                      ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor:
-                            _isRecording ? Colors.red : Colors.green,
+                        backgroundColor: _isRecording
+                            ? Colors.red
+                            : Colors.green,
                       ),
                     ),
                     ElevatedButton.icon(
-                      onPressed: () => setState(() => _dimScreen = true),
-                      icon: const Icon(Icons.brightness_low, size: 18),
+                      onPressed: () {
+                        setState(() {
+                          _dimScreen = true;
+                        });
+                      },
+                      icon: const Icon(
+                        Icons.brightness_low,
+                        size: 18,
+                      ),
                       label: const Text('Dim Screen'),
                     ),
                   ],
