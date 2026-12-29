@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:path_provider/path_provider.dart';
+
 const Map<String, dynamic> kFreeRtcConfig = {
   'iceServers': [
     {'urls': 'stun:stun.l.google.com:19302'},
@@ -12,6 +13,7 @@ const Map<String, dynamic> kFreeRtcConfig = {
     {'urls': 'stun:stun2.l.google.com:19302'},
   ],
 };
+
 Future<Directory> getShyamSaveDirectory() async {
   if (Platform.isAndroid) {
     final dir = Directory('/storage/emulated/0/Movies/ShyamCCTV_Recordings');
@@ -27,17 +29,20 @@ Future<Directory> getShyamSaveDirectory() async {
   }
   return dir;
 }
+
 class FirebaseSignaling {
   static String? get _databaseUrl {
     final url = Firebase.app().options.databaseURL;
     if (url == null || url.isEmpty) return null;
     return url.endsWith('/') ? url.substring(0, url.length - 1) : url;
   }
+
   static Future<String?> _idToken() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return null;
     return user.getIdToken();
   }
+
   static Uri? _buildUri(String path, String? token) {
     final base = _databaseUrl;
     if (base == null) return null;
@@ -45,6 +50,7 @@ class FirebaseSignaling {
     final query = token != null ? '?auth=$token' : '';
     return Uri.parse('$base/$clean.json$query');
   }
+
   static Future<bool> putJson(String path, Object? data) async {
     final token = await _idToken();
     final uri = _buildUri(path, token);
@@ -63,6 +69,7 @@ class FirebaseSignaling {
       client.close();
     }
   }
+
   static Future<String?> postJson(String path, Object? data) async {
     final token = await _idToken();
     final uri = _buildUri(path, token);
@@ -86,6 +93,7 @@ class FirebaseSignaling {
       client.close();
     }
   }
+
   static Future?> getJson(String path) async {
     final token = await _idToken();
     final uri = _buildUri(path, token);
@@ -108,6 +116,7 @@ class FirebaseSignaling {
       client.close();
     }
   }
+
   static Future<dynamic> getRawJson(String path) async {
     final token = await _idToken();
     final uri = _buildUri(path, token);
@@ -126,6 +135,7 @@ class FirebaseSignaling {
       client.close();
     }
   }
+
   static Future<bool> deletePath(String path) async {
     final token = await _idToken();
     final uri = _buildUri(path, token);
