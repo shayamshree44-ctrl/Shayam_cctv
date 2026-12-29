@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'firebase_signaling.dart';
 
@@ -16,7 +17,11 @@ class ViewerPairScreen extends StatefulWidget {
 
 class _ViewerPairScreenState extends State<ViewerPairScreen> {
   final TextEditingController _tokenController = TextEditingController();
-  final MobileScannerController _scannerController = MobileScannerController();
+  final MobileScannerController _scannerController = MobileScannerController(
+    autoStart: false,
+    detectionSpeed: DetectionSpeed.normal,
+    facing: CameraFacing.back,
+  );
 
   String _status = 'कैमरा QR स्कैन करें या इनवाइट टोकन पेस्ट करें';
 
@@ -43,6 +48,29 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
   void initState() {
     super.initState();
     _initRenderer();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _startScannerSafely();
+    });
+  }
+
+  Future<void> _startScannerSafely() async {
+    if (_scannerPaused || _connected || !mounted) return;
+    try {
+      final status = await Permission.camera.request();
+      if (!status.isGranted) {
+        if (mounted) {
+          setState(() {
+            _status = 'कैमरा परमिशन दें या नीचे टोकन पेस्ट करें';
+          });
+        }
+        return;
+      }
+      await _scannerController.start();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _status = 'स्कैनर स्टार्ट नहीं हुआ: $e');
+      }
+    }
   }
 
   Future<void> _initRenderer() async {
@@ -63,7 +91,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     if (token.isEmpty || _busy) return;
 
     if (!RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(token)) {
-      setState(() => _status = 'गलत टोकन फ़ॉर्मैट (32 अक्षर का हेक्स टोकन चाहिए)');
+      setState(
+        () => _status = 'गलत टोकन फ़ॉर्मैट (32 अक्षर का हेक्स टोकन चाहिए)',
+      );
       return;
     }
 
@@ -89,6 +119,10 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
     await _resetConnection();
 
     if (!mounted) return;
+
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
 
     setState(() {
       _busy = true;
@@ -205,7 +239,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
       );
       if (!mounted) return;
 
-      final sessionId = currentSessionRaw is String ? currentSessionRaw : null;
+      final sessionId =
+          currentSessionRaw is String ? currentSessionRaw : null;
       if (sessionId == null || sessionId.isEmpty) return;
 
       if (_sessionId != sessionId) {
@@ -366,10 +401,27 @@ class _ViewerPairScreenState extends State<ViewerPairScreen> {
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.all(16),
-                          child: Text(
-                            'QR स्कैनर चालू नहीं हो पाया (${error.errorCode.name}).\nनीचे टोकन पेस्ट करके Pair दबाएँ।',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.amber),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'QR स्कैनर चालू नहीं हो पाया (${error.errorCode.name}).\nनीचे टोकन पेस्ट करके Pair दबाएँ।',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.amber),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  _scannerPaused = false;
+                                  try {
+                                    await _scannerController.stop();
+                                  } catch (_) {}
+                                  await _startScannerSafely();
+                                },
+                                icon: const Icon(Icons.refresh),
+                                label: const Text('Retry Scanner'),
+                              ),
+                            ],
                           ),
                         ),
                       );
