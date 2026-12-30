@@ -31,7 +31,7 @@ jobs:
           flutter create . \
             --platforms=android \
             --org=com.shyam \
-            --project-name=shyam_cctv
+            --project-name=cctv
 
       - name: Set Android package and MainActivity
         shell: bash
@@ -42,8 +42,13 @@ jobs:
 
           root = Path("android/app/src/main")
           manifest = root / "AndroidManifest.xml"
+
           java_dir = root / "java/com/shyam/cctv"
           java_dir.mkdir(parents=True, exist_ok=True)
+
+          # Remove generated Kotlin MainActivity, if present.
+          for old in root.rglob("MainActivity.kt"):
+              old.unlink()
 
           activity = java_dir / "MainActivity.java"
           activity.write_text(
@@ -57,15 +62,15 @@ jobs:
               raise SystemExit("AndroidManifest.xml not found")
 
           s = manifest.read_text()
-          if 'android:name=".MainActivity"' not in s:
-              if "android:name=" in s and "MainActivity" in s:
-                  s = re.sub(
-                      r'android:name="[^"]*MainActivity"',
-                      'android:name=".MainActivity"', s
-                  )
-              else:
-                  raise SystemExit("MainActivity declaration not found in manifest")
 
+          if not re.search(r'android:name="[^"]*MainActivity"', s):
+              raise SystemExit("MainActivity declaration not found")
+
+          s = re.sub(
+              r'android:name="[^"]*MainActivity"',
+              'android:name=".MainActivity"',
+              s
+          )
           manifest.write_text(s)
 
           gradle = Path("android/app/build.gradle")
@@ -95,7 +100,11 @@ jobs:
                   ns, a, count=1
               )
           else:
-              a = re.sub(r'(android\s*\{)', r'\1\n    ' + ns, a, count=1)
+              a = re.sub(
+                  r'(android\s*\{)',
+                  r'\1\n    ' + ns,
+                  a, count=1
+              )
 
           if re.search(r'\bapplicationId\s*(?:=|\s)\s*["\']', a):
               a = re.sub(
@@ -105,17 +114,22 @@ jobs:
           else:
               a = re.sub(
                   r'(defaultConfig\s*\{)',
-                  r'\1\n        ' + appid, a, count=1
+                  r'\1\n        ' + appid,
+                  a, count=1
               )
 
           p.write_text(a)
-          print("MainActivity and package configured")
+
+          if 'com.shyam.cctv' not in a:
+              raise SystemExit("Package configuration failed")
 
           firebase = Path("android/app/google-services.json")
-          if firebase.exists():
-              print("Firebase config found")
-          else:
-              print("WARNING: google-services.json not found")
+          if not firebase.exists():
+              raise SystemExit("google-services.json not found")
+
+          print("Package configured: com.shyam.cctv")
+          print("MainActivity configured")
+          print("Firebase config found")
           PY
 
       - name: Install dependencies
@@ -129,6 +143,32 @@ jobs:
 
       - name: Build release APK
         run: flutter build apk --release
+
+      - name: Verify APK package
+        shell: bash
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+
+          if [ ! -f "$APK" ]; then
+            echo "APK file not found"
+            exit 1
+          fi
+
+          if [ -z "$AAPT" ]; then
+            echo "AAPT tool not found"
+            exit 1
+          fi
+
+          "$AAPT" dump badging "$APK" > apk-info.txt
+          head -n 1 apk-info.txt
+
+          grep -q "package: name='com.shyam.cctv'" apk-info.txt || {
+            echo "ERROR: Wrong APK package name"
+            exit 1
+          }
+
+          echo "APK package verified: com.shyam.cctv"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
