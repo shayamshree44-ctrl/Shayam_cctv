@@ -13,23 +13,23 @@ const Map<String, dynamic> kFreeRtcConfig = {
     },
     {
       'urls': 'turn:global.relay.metered.ca:80',
-      'username': 'YOUR_NEW_USERNAME',
-      'credential': 'YOUR_NEW_CREDENTIAL',
+      'username': '331dbc23b832d51363778b02',
+      'credential': '+yUeLZnRENF2asqu',
     },
     {
       'urls': 'turn:global.relay.metered.ca:80?transport=tcp',
-      'username': 'YOUR_NEW_USERNAME',
-      'credential': 'YOUR_NEW_CREDENTIAL',
+      'username': '331dbc23b832d51363778b02',
+      'credential': '+yUeLZnRENF2asqu',
     },
     {
       'urls': 'turn:global.relay.metered.ca:443',
-      'username': 'YOUR_NEW_USERNAME',
-      'credential': 'YOUR_NEW_CREDENTIAL',
+      'username': '331dbc23b832d51363778b02',
+      'credential': '+yUeLZnRENF2asqu',
     },
     {
       'urls': 'turns:global.relay.metered.ca:443?transport=tcp',
-      'username': 'YOUR_NEW_USERNAME',
-      'credential': 'YOUR_NEW_CREDENTIAL',
+      'username': '331dbc23b832d51363778b02',
+      'credential': '+yUeLZnRENF2asqu',
     },
   ],
 };
@@ -166,7 +166,7 @@ class FirebaseSignaling {
     }
   }
 
-  static Future<Map<String, dynamic>?> getJson(
+  static Future?> getJson(
     String path,
   ) async {
     final token = await _idToken();
