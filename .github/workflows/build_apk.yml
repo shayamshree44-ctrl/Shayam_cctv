@@ -46,11 +46,9 @@ jobs:
           java_dir = root / "java/com/shyam/cctv"
           java_dir.mkdir(parents=True, exist_ok=True)
 
-          # Remove generated Kotlin MainActivity.
           for old in root.rglob("MainActivity.kt"):
               old.unlink()
 
-          # Create Java MainActivity.
           activity = java_dir / "MainActivity.java"
           activity.write_text(
               "package com.shyam.cctv;\n\n"
@@ -74,7 +72,6 @@ jobs:
           )
           manifest.write_text(s)
 
-          # Configure application package.
           gradle = Path("android/app/build.gradle")
           kts = Path("android/app/build.gradle.kts")
 
@@ -125,9 +122,7 @@ jobs:
           if "com.shyam.cctv" not in a:
               raise SystemExit("Package configuration failed")
 
-          # Verify Firebase configuration exists.
           firebase = Path("android/app/google-services.json")
-
           if not firebase.exists():
               raise SystemExit("google-services.json not found")
 
@@ -148,47 +143,77 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - name: Verify APK package and signing
+      - name: Sign APK with release key
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -e
+
+          if [ -z "$KEYSTORE_BASE64" ] || \
+             [ -z "$KEYSTORE_PASSWORD" ] || \
+             [ -z "$KEY_ALIAS" ] || \
+             [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Release signing secrets are missing"
+            exit 1
+          fi
+
           APK="build/app/outputs/flutter-apk/app-release.apk"
+          KEYSTORE="$RUNNER_TEMP/shyam-release.jks"
+          ALIGNED="$RUNNER_TEMP/app-aligned.apk"
+          SIGNED="$RUNNER_TEMP/app-signed.apk"
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+
+          if [ ! -s "$KEYSTORE" ]; then
+            echo "ERROR: Keystore file is empty"
+            exit 1
+          fi
 
           AAPT=$(find "$ANDROID_HOME/build-tools" \
             -type f -name aapt | sort -V | tail -n 1)
 
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name zipalign | sort -V | tail -n 1)
+
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
             -type f -name apksigner | sort -V | tail -n 1)
 
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK file not found"
+          if [ ! -f "$APK" ] || [ -z "$ZIPALIGN" ] || [ -z "$APKSIGNER" ]; then
+            echo "ERROR: APK or Android signing tools not found"
             exit 1
           fi
 
-          if [ -z "$AAPT" ] || [ -z "$APKSIGNER" ]; then
-            echo "ERROR: Android build tools not found"
-            exit 1
-          fi
+          "$ZIPALIGN" -f -p 4 "$APK" "$ALIGNED"
 
-          echo "===== APK PACKAGE INFORMATION ====="
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --out "$SIGNED" \
+            "$ALIGNED"
+
+          "$APKSIGNER" verify --verbose --print-certs "$SIGNED"
+
+          cp "$SIGNED" "$APK"
+
+          echo "Release APK signed successfully"
 
           "$AAPT" dump badging "$APK" | head -n 1
 
           "$AAPT" dump badging "$APK" | \
             grep -q "package: name='com.shyam.cctv'" || {
-              echo "ERROR: Wrong package name"
+              echo "ERROR: Wrong APK package name"
               exit 1
             }
 
-          echo "===== APK SIGNATURE VERIFICATION ====="
-
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
-
-          echo "===== APK SDK INFORMATION ====="
-
-          "$AAPT" dump badging "$APK" | \
-            grep -E "sdkVersion|targetSdkVersion"
-
-          echo "APK verification completed successfully"
+          rm -f "$KEYSTORE"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
