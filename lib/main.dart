@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'app_error_handler.dart';
 import 'camera_mode_screen.dart';
 import 'playback_screen.dart';
 import 'viewer_pair_screen.dart';
@@ -10,14 +13,23 @@ List<dynamic> cameras = [];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  AppErrorHandler.install();
+
   String? firebaseError;
 
   try {
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp();
     }
-  } catch (e) {
+  } catch (e, stack) {
     firebaseError = e.toString();
+
+    AppErrorHandler.report(
+      'FIREBASE_INIT_FAILED',
+      'Firebase शुरू नहीं हुआ: $e',
+      stack.toString(),
+    );
+
     debugPrint('FIREBASE INITIALIZATION ERROR: $e');
   }
 
@@ -35,6 +47,11 @@ class ShyamCCTVApp extends StatelessWidget {
       title: 'SHYAM CCTV',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(),
+      builder: (context, child) {
+        return AppErrorOverlay(
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: firebaseError != null
           ? FirebaseErrorScreen(error: firebaseError!)
           : const HomeScreen(),
@@ -62,9 +79,7 @@ class FirebaseErrorScreen extends StatelessWidget {
       ),
     );
   }
-}
-
-class HomeScreen extends StatelessWidget {
+  class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
@@ -119,5 +134,6 @@ class HomeScreen extends StatelessWidget {
         ),
       ),
     );
+  }
   }
 }
