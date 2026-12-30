@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "536947306665",
+    "firebase_url": "https://shyam-cctv-d462a-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "shyam-cctv-d462a",
+    "storage_bucket": "shyam-cctv-d462a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:536947306665:android:2420ecaf4dcaa06a0f39b8",
+        "android_client_info": {
+          "package_name": "com.shyam.cctv"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtx_y3gkhjNqnfk1mEj_izEwBwZXfI47c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
