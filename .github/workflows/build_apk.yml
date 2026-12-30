@@ -67,7 +67,7 @@ jobs:
           s = p.read_text()
           s, n = re.subn(
               r'(id\s*\(?\s*["\']com\.android\.application["\']\s*\)?\s*version\s*["\'])[^"\']+(["\'])',
-              r'\g<1>9.1.1\g<2>', s, count=1
+              r'\g<1>8.7.3\g<2>', s, count=1
           )
           if n == 0:
               raise SystemExit("AGP version not found")
@@ -80,7 +80,7 @@ jobs:
           w = wrapper.read_text()
           w, n = re.subn(
               r'gradle-[0-9.]+-(all|bin)\.zip',
-              'gradle-9.5.0-all.zip', w
+              'gradle-8.9-all.zip', w
           )
           if n == 0:
               raise SystemExit("Gradle distribution URL not found")
