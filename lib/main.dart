@@ -1,4 +1,3 @@
-
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
@@ -14,7 +13,9 @@ Future<void> main() async {
   String? firebaseError;
 
   try {
-    await Firebase.initializeApp();
+    if (Firebase.apps.isEmpty) {
+      await Firebase.initializeApp();
+    }
   } catch (e) {
     firebaseError = e.toString();
     debugPrint('FIREBASE INITIALIZATION ERROR: $e');
