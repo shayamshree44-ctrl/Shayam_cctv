@@ -915,7 +915,6 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       }
     });
   }
-
   @override
   void dispose() {
     _loopTimer?.cancel();
