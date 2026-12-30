@@ -8,9 +8,29 @@ import 'package:path_provider/path_provider.dart';
 
 const Map<String, dynamic> kFreeRtcConfig = {
   'iceServers': [
-    {'urls': 'stun:stun.l.google.com:19302'},
-    {'urls': 'stun:stun1.l.google.com:19302'},
-    {'urls': 'stun:stun2.l.google.com:19302'},
+    {
+      'urls': 'stun:stun.relay.metered.ca:80',
+    },
+    {
+      'urls': 'turn:global.relay.metered.ca:80',
+      'username': 'YOUR_NEW_USERNAME',
+      'credential': 'YOUR_NEW_CREDENTIAL',
+    },
+    {
+      'urls': 'turn:global.relay.metered.ca:80?transport=tcp',
+      'username': 'YOUR_NEW_USERNAME',
+      'credential': 'YOUR_NEW_CREDENTIAL',
+    },
+    {
+      'urls': 'turn:global.relay.metered.ca:443',
+      'username': 'YOUR_NEW_USERNAME',
+      'credential': 'YOUR_NEW_CREDENTIAL',
+    },
+    {
+      'urls': 'turns:global.relay.metered.ca:443?transport=tcp',
+      'username': 'YOUR_NEW_USERNAME',
+      'credential': 'YOUR_NEW_CREDENTIAL',
+    },
   ],
 };
 
