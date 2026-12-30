@@ -2,7 +2,7 @@ name: Build ShyamCCTV APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: ["main", "master"]
   workflow_dispatch:
 
 jobs:
@@ -16,16 +16,60 @@ jobs:
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
-          java-version: '17'
+          distribution: zulu
+          java-version: "17"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
 
       - name: Create Android Platform Files
         run: flutter create . --org com.shyamcctv --platforms android
+
+      - name: Fix Android Gradle Versions
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          p = Path("android/settings.gradle.kts")
+          if not p.exists():
+              p = Path("android/settings.gradle")
+
+          if not p.exists():
+              raise SystemExit("Android settings.gradle file not found")
+
+          s = p.read_text()
+          s, count = re.subn(
+              r'(id\s*\(?\s*["\']com\.android\.application["\']\s*\)?\s*version\s*["\'])[^"\']+(["\'])',
+              r'\g<1>9.1.1\g<2>',
+              s
+          )
+
+          if count == 0:
+              raise SystemExit("Could not find Android Gradle Plugin version")
+
+          p.write_text(s)
+          print("Android Gradle Plugin updated to 9.1.1")
+
+          p = Path("android/gradle/wrapper/gradle-wrapper.properties")
+          s = p.read_text()
+          s = re.sub(
+              r'gradle-[0-9.]+-(all|bin)\.zip',
+              'gradle-9.3.1-bin.zip',
+              s
+          )
+          p.write_text(s)
+          print("Gradle wrapper updated to 9.3.1")
+          PY
+
+      - name: Check Firebase Configuration
+        run: |
+          if [ ! -f android/app/google-services.json ]; then
+            echo "ERROR: android/app/google-services.json missing"
+            exit 1
+          fi
 
       - name: Install dependencies
         run: flutter pub get
