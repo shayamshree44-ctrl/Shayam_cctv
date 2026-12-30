@@ -1,1 +1,121 @@
+name: Build ShyamCCTV APK
 
+on:
+push:
+branches:
+- main
+- master
+workflow_dispatch:
+
+jobs:
+build:
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout code
+    uses: actions/checkout@v4
+
+  - name: Set up Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: zulu
+      java-version: "17"
+
+  - name: Set up Flutter
+    uses: subosito/flutter-action@v2
+    with:
+      channel: stable
+
+  - name: Create Android Platform Files
+    run: flutter create . --org com.shyam --project-name shyam_cctv --platforms android
+
+  - name: Set Gradle Versions
+    shell: bash
+    run: |
+      python3 - <<'PY'
+      import re
+      from pathlib import Path
+
+      p = Path("android/settings.gradle")
+      if not p.exists():
+          p = Path("android/settings.gradle.kts")
+      if not p.exists():
+          raise SystemExit("Android settings.gradle missing")
+
+      s = p.read_text()
+      s, n = re.subn(
+          r'(id\s*\(?\s*["\']com\.android\.application["\']\s*\)?\s*version\s*["\'])[^"\']+(["\'])',
+          r'\g<1>9.1.1\g<2>', s, count=1
+      )
+      if n == 0:
+          raise SystemExit("AGP version not found")
+      p.write_text(s)
+
+      wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")
+      if not wrapper.exists():
+          raise SystemExit("Gradle wrapper properties missing")
+
+      w = wrapper.read_text()
+      w, n = re.subn(
+          r'gradle-[0-9.]+-(all|bin)\.zip',
+          'gradle-9.5.0-all.zip', w
+      )
+      if n == 0:
+          raise SystemExit("Gradle distribution URL not found")
+      wrapper.write_text(w)
+
+      app = Path("android/app/build.gradle")
+      if not app.exists():
+          app = Path("android/app/build.gradle.kts")
+      if not app.exists():
+          raise SystemExit("Android app Gradle file missing")
+
+      a = app.read_text()
+      kts = app.suffix == ".kts"
+
+      if "com.google.gms.google-services" not in a:
+          plugin = ('    id("com.google.gms.google-services")\n'
+                    if kts else
+                    "    id 'com.google.gms.google-services'\n")
+          a = re.sub(r'(plugins\s*\{)', r'\1\n' + plugin, a, count=1)
+
+      ns = 'namespace = "com.shyam.cctv"' if kts else 'namespace "com.shyam.cctv"'
+      aid = 'applicationId = "com.shyam.cctv"' if kts else 'applicationId "com.shyam.cctv"'
+
+      if re.search(r'\bnamespace\s*(?:=|\s)\s*["\']', a):
+          a = re.sub(r'\bnamespace\s*(?:=|\s)\s*["\'][^"\']+["\']', ns, a, count=1)
+      else:
+          a = re.sub(r'(android\s*\{)', r'\1\n    ' + ns, a, count=1)
+
+      if re.search(r'\bapplicationId\s*(?:=|\s)\s*["\']', a):
+          a = re.sub(r'\bapplicationId\s*(?:=|\s)\s*["\'][^"\']+["\']', aid, a, count=1)
+      else:
+          a = re.sub(r'(defaultConfig\s*\{)', r'\1\n        ' + aid, a, count=1)
+
+      app.write_text(a)
+
+      firebase = Path("android/app/google-services.json")
+      if not firebase.exists():
+          raise SystemExit("Firebase google-services.json missing")
+
+      print("Android and Firebase settings updated")
+      PY
+
+  - name: Install dependencies
+    run: flutter pub get
+
+  - name: Analyze code
+    run: flutter analyze
+
+  - name: Generate App Icons
+    run: dart run flutter_launcher_icons
+
+  - name: Build APK
+    run: flutter build apk --release
+
+  - name: Upload APK Artifact
+    uses: actions/upload-artifact@v4
+    with:
+      name: ShyamCCTV-Release-APK
+      path: build/app/outputs/flutter-apk/app-release.apk
+      if-no-files-found: error
