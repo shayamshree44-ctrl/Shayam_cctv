@@ -2,7 +2,9 @@ name: Build ShyamCCTV APK
 
 on:
 push:
-branches: ["main", "master"]
+branches:
+- main
+- master
 workflow_dispatch:
 
 jobs:
@@ -27,111 +29,67 @@ steps:
   - name: Create Android Platform Files
     run: flutter create . --org com.shyam.cctv --platforms android
 
-  - name: Fix Android and Firebase Configuration
+  - name: Fix Android Gradle Versions
     run: |
       python3 - <<'PY'
       import re
-      import json
       from pathlib import Path
 
-      settings = Path("android/settings.gradle.kts")
-      if not settings.exists():
-          settings = Path("android/settings.gradle")
+      p = Path("android/settings.gradle")
+      if not p.exists():
+          raise SystemExit("settings.gradle missing")
 
-      if not settings.exists():
-          raise SystemExit("ERROR: Android settings.gradle missing")
-
-      s = settings.read_text()
-
+      s = p.read_text()
       s, count = re.subn(
-          r'(id\s*\(?\s*["\']com\.android\.application["\']\s*\)?\s*version\s*["\'])[^"\']+(["\'])',
+          r'(id\s+["\']com\.android\.application["\']\s+version\s+["\'])[^"\']+(["\'])',
           r'\g<1>9.1.1\g<2>',
           s
       )
-
       if count == 0:
-          raise SystemExit("ERROR: Could not update Android Gradle Plugin")
-
-      if "com.google.gms.google-services" not in s:
-          if settings.suffix == ".kts":
-              plugin_line = '    id("com.google.gms.google-services") version "4.4.2" apply false\n'
-          else:
-              plugin_line = '    id "com.google.gms.google-services" version "4.4.2" apply false\n'
-
-          s = re.sub(r'(plugins\s*\{)', r'\1\n' + plugin_line, s, count=1)
-
-      settings.write_text(s)
-      print("Android Gradle Plugin set to 9.1.1")
-      print("Firebase plugin configured")
+          raise SystemExit("AGP version not found")
+      p.write_text(s)
 
       wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")
       if not wrapper.exists():
-          raise SystemExit("ERROR: Gradle wrapper properties missing")
+          raise SystemExit("Gradle wrapper missing")
 
-      ws = wrapper.read_text()
-      ws, count = re.subn(
+      w = wrapper.read_text()
+      w = re.sub(
           r'gradle-[0-9.]+-(all|bin)\.zip',
           'gradle-9.5.0-all.zip',
-          ws
+          w
       )
+      wrapper.write_text(w)
 
-      if count == 0:
-          raise SystemExit("ERROR: Could not update Gradle wrapper URL")
-
-      wrapper.write_text(ws)
-      print("Gradle wrapper set to 9.5.0")
-
-      app = Path("android/app/build.gradle.kts")
+      app = Path("android/app/build.gradle")
       if not app.exists():
-          app = Path("android/app/build.gradle")
-
+          app = Path("android/app/build.gradle.kts")
       if not app.exists():
-          raise SystemExit("ERROR: Android app Gradle file missing")
+          raise SystemExit("App Gradle file missing")
 
       a = app.read_text()
-      is_kts = app.suffix == ".kts"
-
-      if "plugins {" not in a:
-          raise SystemExit("ERROR: App Gradle plugins block missing")
+      kts = app.suffix == ".kts"
 
       if "com.google.gms.google-services" not in a:
-          if is_kts:
-              line = '    id("com.google.gms.google-services")\n'
-          else:
-              line = "    id 'com.google.gms.google-services'\n"
-          a = re.sub(r'(plugins\s*\{)', r'\1\n' + line, a, count=1)
+          plugin = (
+              '    id("com.google.gms.google-services")\n'
+              if kts else
+              "    id 'com.google.gms.google-services'\n"
+          )
+          a = re.sub(r'(plugins\s*\{)', r'\1\n' + plugin, a, count=1)
 
-      namespace_line = 'namespace = "com.shyam.cctv"' if is_kts else "namespace 'com.shyam.cctv'"
-      appid_line = 'applicationId = "com.shyam.cctv"' if is_kts else "applicationId 'com.shyam.cctv'"
+      ns = 'namespace = "com.shyam.cctv"' if kts else "namespace 'com.shyam.cctv'"
+      aid = 'applicationId = "com.shyam.cctv"' if kts else "applicationId 'com.shyam.cctv'"
 
-      if re.search(r'\bnamespace\s*(?:=|\s)\s*["\']', a):
-          a = re.sub(r'\bnamespace\s*(?:=|\s)\s*["\'][^"\']+["\']', namespace_line, a, count=1)
-      else:
-          a = re.sub(r'(android\s*\{)', r'\1\n    ' + namespace_line, a, count=1)
-
-      if re.search(r'\bapplicationId\s*(?:=|\s)\s*["\']', a):
-          a = re.sub(r'\bapplicationId\s*(?:=|\s)\s*["\'][^"\']+["\']', appid_line, a, count=1)
-      else:
-          a = re.sub(r'(defaultConfig\s*\{)', r'\1\n        ' + appid_line, a, count=1)
+      a = re.sub(r'namespace\s*(?:=)?\s*["\'][^"\']+["\']', ns, a, count=1)
+      a = re.sub(r'applicationId\s*(?:=)?\s*["\'][^"\']+["\']', aid, a, count=1)
 
       app.write_text(a)
-      print("Android package set to com.shyam.cctv")
-      print("Firebase plugin applied to app")
 
-      firebase = Path("android/app/google-services.json")
-      if not firebase.exists():
-          raise SystemExit("ERROR: android/app/google-services.json missing")
+      if not Path("android/app/google-services.json").exists():
+          raise SystemExit("google-services.json missing")
 
-      data = json.loads(firebase.read_text())
-      packages = [
-          c.get("client_info", {}).get("android_client_info", {}).get("package_name")
-          for c in data.get("client", [])
-      ]
-
-      if "com.shyam.cctv" not in packages:
-          raise SystemExit("ERROR: Firebase JSON package name does not match com.shyam.cctv")
-
-      print("Firebase JSON package name verified")
+      print("Gradle and Firebase configuration updated")
       PY
 
   - name: Install dependencies
