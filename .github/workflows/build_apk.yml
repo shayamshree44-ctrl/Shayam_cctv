@@ -29,6 +29,28 @@ jobs:
       - name: Create Android Platform Files
         run: flutter create . --org com.shyam --project-name shyam_cctv --platforms android
 
+      - name: Add Camera Permission
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          if not p.exists():
+              raise SystemExit("AndroidManifest.xml missing")
+
+          s = p.read_text()
+          permission = '    <uses-permission android:name="android.permission.CAMERA" />'
+
+          if "android.permission.CAMERA" not in s:
+              pos = s.find(">")
+              if pos == -1:
+                  raise SystemExit("Invalid AndroidManifest.xml")
+              s = s[:pos + 1] + "\n" + permission + s[pos + 1:]
+
+          p.write_text(s)
+          print("Camera permission added successfully")
+          PY
+
       - name: Set Gradle Versions
         shell: bash
         run: |
