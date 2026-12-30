@@ -46,10 +46,11 @@ jobs:
           java_dir = root / "java/com/shyam/cctv"
           java_dir.mkdir(parents=True, exist_ok=True)
 
-          # Remove generated Kotlin MainActivity, if present.
+          # Remove generated Kotlin MainActivity.
           for old in root.rglob("MainActivity.kt"):
               old.unlink()
 
+          # Create Java MainActivity.
           activity = java_dir / "MainActivity.java"
           activity.write_text(
               "package com.shyam.cctv;\n\n"
@@ -73,6 +74,7 @@ jobs:
           )
           manifest.write_text(s)
 
+          # Configure application package.
           gradle = Path("android/app/build.gradle")
           kts = Path("android/app/build.gradle.kts")
 
@@ -120,10 +122,12 @@ jobs:
 
           p.write_text(a)
 
-          if 'com.shyam.cctv' not in a:
+          if "com.shyam.cctv" not in a:
               raise SystemExit("Package configuration failed")
 
+          # Verify Firebase configuration exists.
           firebase = Path("android/app/google-services.json")
+
           if not firebase.exists():
               raise SystemExit("google-services.json not found")
 
@@ -144,31 +148,47 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - name: Verify APK package
+      - name: Verify APK package and signing
         shell: bash
         run: |
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)
+
+          AAPT=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name aapt | sort -V | tail -n 1)
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" \
+            -type f -name apksigner | sort -V | tail -n 1)
 
           if [ ! -f "$APK" ]; then
-            echo "APK file not found"
+            echo "ERROR: APK file not found"
             exit 1
           fi
 
-          if [ -z "$AAPT" ]; then
-            echo "AAPT tool not found"
+          if [ -z "$AAPT" ] || [ -z "$APKSIGNER" ]; then
+            echo "ERROR: Android build tools not found"
             exit 1
           fi
 
-          "$AAPT" dump badging "$APK" > apk-info.txt
-          head -n 1 apk-info.txt
+          echo "===== APK PACKAGE INFORMATION ====="
 
-          grep -q "package: name='com.shyam.cctv'" apk-info.txt || {
-            echo "ERROR: Wrong APK package name"
-            exit 1
-          }
+          "$AAPT" dump badging "$APK" | head -n 1
 
-          echo "APK package verified: com.shyam.cctv"
+          "$AAPT" dump badging "$APK" | \
+            grep -q "package: name='com.shyam.cctv'" || {
+              echo "ERROR: Wrong package name"
+              exit 1
+            }
+
+          echo "===== APK SIGNATURE VERIFICATION ====="
+
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+          echo "===== APK SDK INFORMATION ====="
+
+          "$AAPT" dump badging "$APK" | \
+            grep -E "sdkVersion|targetSdkVersion"
+
+          echo "APK verification completed successfully"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
