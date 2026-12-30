@@ -1,5 +1,7 @@
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+
 import 'camera_mode_screen.dart';
 import 'playback_screen.dart';
 import 'viewer_pair_screen.dart';
@@ -8,22 +10,55 @@ List<dynamic> cameras = [];
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  String? firebaseError;
+
   try {
     await Firebase.initializeApp();
-  } catch (_) {}
-  runApp(const ShyamCCTVApp());
+  } catch (e) {
+    firebaseError = e.toString();
+    debugPrint('FIREBASE INITIALIZATION ERROR: $e');
+  }
+
+  runApp(ShyamCCTVApp(firebaseError: firebaseError));
 }
 
 class ShyamCCTVApp extends StatelessWidget {
-  const ShyamCCTVApp({super.key});
+  final String? firebaseError;
+
+  const ShyamCCTVApp({super.key, this.firebaseError});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ShyamCCTV',
+      title: 'SHYAM CCTV',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(),
-      home: const HomeScreen(),
+      home: firebaseError != null
+          ? FirebaseErrorScreen(error: firebaseError!)
+          : const HomeScreen(),
+    );
+  }
+}
+
+class FirebaseErrorScreen extends StatelessWidget {
+  final String error;
+
+  const FirebaseErrorScreen({super.key, required this.error});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Firebase Error')),
+      body: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Center(
+          child: SelectableText(
+            'Firebase शुरू नहीं हुआ।\n\n$error',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -34,7 +69,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ShyamCCTV')),
+      appBar: AppBar(title: const Text('SHYAM CCTV')),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -45,7 +80,9 @@ class HomeScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const CameraModeScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const CameraModeScreen(),
+                  ),
                 );
               },
               icon: const Icon(Icons.videocam),
@@ -56,7 +93,9 @@ class HomeScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const ViewerPairScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const ViewerPairScreen(),
+                  ),
                 );
               },
               icon: const Icon(Icons.qr_code_scanner),
@@ -67,7 +106,9 @@ class HomeScreen extends StatelessWidget {
               onPressed: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const PlaybackListScreen()),
+                  MaterialPageRoute(
+                    builder: (_) => const PlaybackListScreen(),
+                  ),
                 );
               },
               icon: const Icon(Icons.video_library),
