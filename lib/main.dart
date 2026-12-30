@@ -1,3 +1,4 @@
+
 import 'dart:async';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -15,25 +16,33 @@ Future<void> main() async {
 
   AppErrorHandler.install();
 
-  String? firebaseError;
+  runZonedGuarded(() async {
+    String? firebaseError;
 
-  try {
-    if (Firebase.apps.isEmpty) {
-      await Firebase.initializeApp();
+    try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp();
+      }
+    } catch (e, stack) {
+      firebaseError = e.toString();
+
+      AppErrorHandler.report(
+        'FIREBASE_INIT_FAILED',
+        'Firebase शुरू नहीं हुआ: $e',
+        stack.toString(),
+      );
+
+      debugPrint('FIREBASE INITIALIZATION ERROR: $e');
     }
-  } catch (e, stack) {
-    firebaseError = e.toString();
 
+    runApp(ShyamCCTVApp(firebaseError: firebaseError));
+  }, (error, stack) {
     AppErrorHandler.report(
-      'FIREBASE_INIT_FAILED',
-      'Firebase शुरू नहीं हुआ: $e',
+      'UNHANDLED_APP_ERROR',
+      error.toString(),
       stack.toString(),
     );
-
-    debugPrint('FIREBASE INITIALIZATION ERROR: $e');
-  }
-
-  runApp(ShyamCCTVApp(firebaseError: firebaseError));
+  });
 }
 
 class ShyamCCTVApp extends StatelessWidget {
@@ -79,7 +88,9 @@ class FirebaseErrorScreen extends StatelessWidget {
       ),
     );
   }
-  class HomeScreen extends StatelessWidget {
+}
+
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
@@ -134,6 +145,5 @@ class FirebaseErrorScreen extends StatelessWidget {
         ),
       ),
     );
-  }
   }
 }
