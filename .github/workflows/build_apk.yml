@@ -16,9 +16,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
-          distribution: zulu
+          distribution: temurin
           java-version: "17"
 
       - name: Set up Flutter
@@ -26,116 +26,111 @@ jobs:
         with:
           channel: stable
 
-      - name: Create Android Platform Files
-        run: flutter create . --org com.shyam --project-name shyam_cctv --platforms android
-
-      - name: Add Camera Permission
+      - name: Generate Android project
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          flutter create . \
+            --platforms=android \
+            --org=com.shyam \
+            --project-name=shyam_cctv
 
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          if not p.exists():
-              raise SystemExit("AndroidManifest.xml missing")
-
-          s = p.read_text()
-          permission = '    <uses-permission android:name="android.permission.CAMERA" />'
-
-          if "android.permission.CAMERA" not in s:
-              pos = s.find(">")
-              if pos == -1:
-                  raise SystemExit("Invalid AndroidManifest.xml")
-              s = s[:pos + 1] + "\n" + permission + s[pos + 1:]
-
-          p.write_text(s)
-          print("Camera permission added successfully")
-          PY
-
-      - name: Set Gradle Versions
+      - name: Set Android package and MainActivity
         shell: bash
         run: |
           python3 - <<'PY'
-          import re
           from pathlib import Path
+          import re
 
-          p = Path("android/settings.gradle")
-          if not p.exists():
-              p = Path("android/settings.gradle.kts")
-          if not p.exists():
-              raise SystemExit("Android settings.gradle missing")
+          root = Path("android/app/src/main")
+          manifest = root / "AndroidManifest.xml"
+          java_dir = root / "java/com/shyam/cctv"
+          java_dir.mkdir(parents=True, exist_ok=True)
 
-          s = p.read_text()
-          s, n = re.subn(
-              r'(id\s*\(?\s*["\']com\.android\.application["\']\s*\)?\s*version\s*["\'])[^"\']+(["\'])',
-              r'\g<1>9.1.1\g<2>', s, count=1
+          activity = java_dir / "MainActivity.java"
+          activity.write_text(
+              "package com.shyam.cctv;\n\n"
+              "import io.flutter.embedding.android.FlutterActivity;\n\n"
+              "public class MainActivity extends FlutterActivity {\n"
+              "}\n"
           )
-          if n == 0:
-              raise SystemExit("AGP version not found")
-          p.write_text(s)
 
-          wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")
-          if not wrapper.exists():
-              raise SystemExit("Gradle wrapper properties missing")
+          if not manifest.exists():
+              raise SystemExit("AndroidManifest.xml not found")
 
-          w = wrapper.read_text()
-          w, n = re.subn(
-              r'gradle-[0-9.]+-(all|bin)\.zip',
-              'gradle-9.5.0-all.zip', w
-          )
-          if n == 0:
-              raise SystemExit("Gradle distribution URL not found")
-          wrapper.write_text(w)
+          s = manifest.read_text()
+          if 'android:name=".MainActivity"' not in s:
+              if "android:name=" in s and "MainActivity" in s:
+                  s = re.sub(
+                      r'android:name="[^"]*MainActivity"',
+                      'android:name=".MainActivity"', s
+                  )
+              else:
+                  raise SystemExit("MainActivity declaration not found in manifest")
 
-          app = Path("android/app/build.gradle")
-          if not app.exists():
-              app = Path("android/app/build.gradle.kts")
-          if not app.exists():
-              raise SystemExit("Android app Gradle file missing")
+          manifest.write_text(s)
 
-          a = app.read_text()
-          kts = app.suffix == ".kts"
+          gradle = Path("android/app/build.gradle")
+          kts = Path("android/app/build.gradle.kts")
 
-          if "com.google.gms.google-services" not in a:
-              plugin = ('    id("com.google.gms.google-services")\n'
-                        if kts else
-                        "    id 'com.google.gms.google-services'\n")
-              a = re.sub(r'(plugins\s*\{)', r'\1\n' + plugin, a, count=1)
+          if gradle.exists():
+              p = gradle
+              is_kts = False
+          elif kts.exists():
+              p = kts
+              is_kts = True
+          else:
+              raise SystemExit("App Gradle file not found")
 
-          ns = 'namespace = "com.shyam.cctv"' if kts else 'namespace "com.shyam.cctv"'
-          aid = 'applicationId = "com.shyam.cctv"' if kts else 'applicationId "com.shyam.cctv"'
+          a = p.read_text()
+
+          if is_kts:
+              ns = 'namespace = "com.shyam.cctv"'
+              appid = 'applicationId = "com.shyam.cctv"'
+          else:
+              ns = 'namespace "com.shyam.cctv"'
+              appid = 'applicationId "com.shyam.cctv"'
 
           if re.search(r'\bnamespace\s*(?:=|\s)\s*["\']', a):
-              a = re.sub(r'\bnamespace\s*(?:=|\s)\s*["\'][^"\']+["\']', ns, a, count=1)
+              a = re.sub(
+                  r'\bnamespace\s*(?:=|\s)\s*["\'][^"\']+["\']',
+                  ns, a, count=1
+              )
           else:
               a = re.sub(r'(android\s*\{)', r'\1\n    ' + ns, a, count=1)
 
           if re.search(r'\bapplicationId\s*(?:=|\s)\s*["\']', a):
-              a = re.sub(r'\bapplicationId\s*(?:=|\s)\s*["\'][^"\']+["\']', aid, a, count=1)
+              a = re.sub(
+                  r'\bapplicationId\s*(?:=|\s)\s*["\'][^"\']+["\']',
+                  appid, a, count=1
+              )
           else:
-              a = re.sub(r'(defaultConfig\s*\{)', r'\1\n        ' + aid, a, count=1)
+              a = re.sub(
+                  r'(defaultConfig\s*\{)',
+                  r'\1\n        ' + appid, a, count=1
+              )
 
-          app.write_text(a)
+          p.write_text(a)
+          print("MainActivity and package configured")
 
           firebase = Path("android/app/google-services.json")
-          if not firebase.exists():
-              raise SystemExit("Firebase google-services.json missing")
-
-          print("Android and Firebase settings updated")
+          if firebase.exists():
+              print("Firebase config found")
+          else:
+              print("WARNING: google-services.json not found")
           PY
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze code
-        run: flutter analyze
-
-      - name: Generate App Icons
+      - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Build APK
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Build release APK
         run: flutter build apk --release
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ShyamCCTV-Release-APK
