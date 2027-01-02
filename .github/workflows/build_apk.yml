@@ -63,6 +63,36 @@ jobs:
 
           s = manifest.read_text()
 
+          # Add the permissions required by SHYAM CCTV. Flutter's generated
+          # manifest does not include the app-specific legacy Movies access.
+          required_permissions = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_NETWORK_STATE',
+              'android.permission.CAMERA',
+              'android.permission.RECORD_AUDIO',
+              'android.permission.WAKE_LOCK',
+              'android.permission.FOREGROUND_SERVICE',
+              'android.permission.WRITE_EXTERNAL_STORAGE',
+          ]
+
+          permission_lines = []
+          for permission in required_permissions:
+              if f'android:name="{permission}"' not in s:
+                  max_sdk = ' android:maxSdkVersion="28"' if permission == 'android.permission.WRITE_EXTERNAL_STORAGE' else ''
+                  permission_lines.append(
+                      f'    <uses-permission android:name="{permission}"{max_sdk} />'
+                  )
+
+          if permission_lines:
+              marker = '<application'
+              if marker not in s:
+                  raise SystemExit("AndroidManifest.xml has no application element")
+              s = s.replace(
+                  marker,
+                  '\\n'.join(permission_lines) + '\\n    ' + marker,
+                  1,
+              )
+
           if not re.search(r'android:name="[^"]*MainActivity"', s):
               raise SystemExit("MainActivity declaration not found")
 
