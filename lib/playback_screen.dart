@@ -1,3 +1,4 @@
+
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -11,8 +12,9 @@ class PlaybackListScreen extends StatefulWidget {
 }
 
 class _PlaybackListScreenState extends State<PlaybackListScreen> {
-  List<FileSystemEntity> _videos = [];
+  List<File> _videos = [];
   bool _loading = true;
+  String? _loadError;
 
   @override
   void initState() {
@@ -21,29 +23,52 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
   }
 
   Future<void> _loadVideos() async {
-    setState(() => _loading = true);
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+
     try {
-      final dir = await getShyamSaveDirectory();
-      final items = dir
-          .listSync()
-          .where((e) => e is File && e.path.toLowerCase().endsWith('.mp4'))
-          .toList()
-        ..sort(
-          (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
-        );
-      if (mounted) {
-        setState(() {
-          _videos = items;
-          _loading = false;
-        });
+      final directories = await getShyamRecordingDirectories();
+      final Map<String, File> found = {};
+
+      for (final dir in directories) {
+        if (!await dir.exists()) continue;
+
+        await for (final entity in dir.list()) {
+          if (entity is! File) continue;
+          if (!entity.path.toLowerCase().endsWith('.mp4')) continue;
+
+          try {
+            if (await entity.length() > 0) {
+              found[entity.path] = entity;
+            }
+          } catch (_) {}
+        }
       }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _videos = [];
-          _loading = false;
-        });
-      }
+
+      final videos = found.values.toList();
+
+      videos.sort((a, b) {
+        return b.lastModifiedSync().compareTo(a.lastModifiedSync());
+      });
+
+      if (!mounted) return;
+
+      setState(() {
+        _videos = videos;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _videos = [];
+        _loading = false;
+        _loadError = e.toString();
+      });
     }
   }
 
@@ -62,25 +87,44 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _videos.isEmpty
-              ? const Center(
-                  child: Text('No recordings found in Movies/ShyamCCTV_Recordings'),
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      _loadError == null
+                          ? 'No recordings found. Record a clip, press Stop & Save, then tap Refresh.'
+                          : 'Could not read recordings: $_loadError',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 )
               : ListView.builder(
                   itemCount: _videos.length,
                   itemBuilder: (context, index) {
-                    final file = File(_videos[index].path);
+                    final file = _videos[index];
                     final name = file.uri.pathSegments.last;
+
                     final sizeMb =
-                        (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);
+                        (file.lengthSync() / (1024 * 1024))
+                            .toStringAsFixed(1);
+
                     return ListTile(
-                      leading: const Icon(Icons.play_circle_fill, color: Colors.amber),
-                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      leading: const Icon(
+                        Icons.play_circle_fill,
+                        color: Colors.amber,
+                      ),
+                      title: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       subtitle: Text('$sizeMb MB'),
                       onTap: () {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => VideoPlayerScreen(file: file),
+                            builder: (_) =>
+                                VideoPlayerScreen(file: file),
                           ),
                         );
                       },
@@ -93,7 +137,11 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
 
 class VideoPlayerScreen extends StatefulWidget {
   final File file;
-  const VideoPlayerScreen({super.key, required this.file});
+
+  const VideoPlayerScreen({
+    super.key,
+    required this.file,
+  });
 
   @override
   State<VideoPlayerScreen> createState() => _VideoPlayerScreenState();
@@ -102,17 +150,34 @@ class VideoPlayerScreen extends StatefulWidget {
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   late final VideoPlayerController _controller;
   bool _ready = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(widget.file)
-      ..initialize().then((_) {
-        if (mounted) {
-          setState(() => _ready = true);
-          _controller.play();
-        }
+    _initializeVideo();
+  }
+
+  Future<void> _initializeVideo() async {
+    _controller = VideoPlayerController.file(widget.file);
+
+    try {
+      await _controller.initialize();
+
+      if (!mounted) return;
+
+      setState(() {
+        _ready = true;
       });
+
+      await _controller.play();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString();
+      });
+    }
   }
 
   @override
@@ -124,26 +189,39 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.file.uri.pathSegments.last)),
+      appBar: AppBar(
+        title: Text(widget.file.uri.pathSegments.last),
+      ),
       body: Center(
-        child: _ready
-            ? AspectRatio(
-                aspectRatio: _controller.value.aspectRatio,
-                child: VideoPlayer(_controller),
+        child: _error != null
+            ? Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  'Video open error: $_error',
+                  textAlign: TextAlign.center,
+                ),
               )
-            : const CircularProgressIndicator(),
+            : _ready
+                ? AspectRatio(
+                    aspectRatio: _controller.value.aspectRatio,
+                    child: VideoPlayer(_controller),
+                  )
+                : const CircularProgressIndicator(),
       ),
       floatingActionButton: _ready
           ? FloatingActionButton(
               onPressed: () {
-                setState(() {
-                  _controller.value.isPlaying
-                      ? _controller.pause()
-                      : _controller.play();
-                });
+                if (_controller.value.isPlaying) {
+                  _controller.pause();
+                } else {
+                  _controller.play();
+                }
+                setState(() {});
               },
               child: Icon(
-                _controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
+                _controller.value.isPlaying
+                    ? Icons.pause
+                    : Icons.play_arrow,
               ),
             )
           : null,
