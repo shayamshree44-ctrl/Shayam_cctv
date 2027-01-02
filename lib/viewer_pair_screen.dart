@@ -111,9 +111,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
         _status = 'QR code camera ke saamne rakhein';
       });
 
-      await Future<void>.delayed(
-        const Duration(milliseconds: 350),
-      );
+      // Wait until the MobileScanner widget has attached this controller
+      // to the platform view before starting the native camera.
+      await WidgetsBinding.instance.endOfFrame;
 
       if (!_active || _scannerPaused || _connected) return;
 
@@ -176,6 +176,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       await oldController?.stop();
       await oldController?.dispose();
     } catch (_) {}
+
+    // Give Android CameraX time to release the old camera before reopening it.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
 
     if (!_active) return;
 
