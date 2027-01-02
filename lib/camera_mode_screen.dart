@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -34,6 +35,10 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   bool _checkingRequests = false;
   bool _cameraStarting = false;
   bool _cameraReleasedForLive = false;
+  MediaRecorder? _liveMediaRecorder;
+  String? _liveRecordingPath;
+  Timer? _liveRecordingTimer;
+  bool _liveRecordingBusy = false;
 
   late final String _inviteToken;
   String _sessionId = '';
@@ -356,6 +361,10 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         },
       });
 
+      // Record the very same WebRTC camera track used for LIVE. This avoids
+      // opening the physical camera a second time and keeps recording active.
+      await _startLiveRecordingSegment();
+
       final sessionPath = 'webrtcSessions/$_inviteToken/sessions/$_sessionId';
 
       final sessionSaved = await FirebaseSignaling.putJson(
@@ -534,6 +543,120 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     }
   }
 
+  Future<void> _startLiveRecordingSegment() async {
+    if (!_livePublishing ||
+        _localStream == null ||
+        _liveMediaRecorder != null ||
+        _liveRecordingBusy) {
+      return;
+    }
+
+    _liveRecordingBusy = true;
+    try {
+      final videoTracks = _localStream!.getVideoTracks();
+      if (videoTracks.isEmpty) {
+        throw Exception('LIVE video track is unavailable.');
+      }
+
+      // App-specific external storage is writable without broad public
+      // storage access and is included in the playback directory scan.
+      final baseDirectory = await getExternalStorageDirectory() ??
+          await getTemporaryDirectory();
+      if (!await baseDirectory.exists()) {
+        await baseDirectory.create(recursive: true);
+      }
+
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .replaceAll('.', '-');
+      final path = '${baseDirectory.path}/ShyamCCTV_LIVE_$stamp.mp4';
+      final audioTracks = _localStream!.getAudioTracks();
+      final recorder = MediaRecorder(albumName: 'ShyamCCTV');
+
+      await recorder.start(
+        path,
+        videoTrack: videoTracks.first,
+        audioChannel: audioTracks.isNotEmpty
+            ? RecorderAudioChannel.OUTPUT
+            : null,
+      );
+
+      _liveMediaRecorder = recorder;
+      _liveRecordingPath = path;
+
+      if (mounted) {
+        setState(() {
+          _isRecording = true;
+          _lastSavedPath = path;
+          _statusText = 'LIVE + local recording active...';
+        });
+      }
+
+      _liveRecordingTimer ??= Timer.periodic(
+        const Duration(minutes: 5),
+        (_) async {
+          if (!_livePublishing || _liveRecordingBusy) return;
+          await _finishLiveRecordingSegment();
+          if (_livePublishing) {
+            await _startLiveRecordingSegment();
+          }
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isRecording = false;
+          _statusText = 'LIVE active, but LIVE recording failed: $e';
+        });
+      }
+    } finally {
+      _liveRecordingBusy = false;
+    }
+  }
+
+  Future<void> _finishLiveRecordingSegment() async {
+    final recorder = _liveMediaRecorder;
+    final path = _liveRecordingPath;
+    if (recorder == null || _liveRecordingBusy) return;
+
+    _liveRecordingBusy = true;
+    _liveMediaRecorder = null;
+    _liveRecordingPath = null;
+
+    try {
+      await recorder.stop();
+      if (path != null) {
+        final file = File(path);
+        if (await file.exists() && await file.length() > 0) {
+          if (mounted) {
+            setState(() {
+              _lastSavedPath = path;
+              _isRecording = false;
+              _statusText = _livePublishing
+                  ? 'LIVE active. Recording segment saved.'
+                  : 'LIVE recording saved.';
+            });
+          }
+        } else if (mounted) {
+          setState(() {
+            _isRecording = false;
+            _statusText = 'LIVE recording file was not created.';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isRecording = false;
+          _statusText = 'Could not finish LIVE recording: $e';
+        });
+      }
+    } finally {
+      _liveRecordingBusy = false;
+    }
+  }
+
   Future<void> _prepareCameraForLive() async {
     _loopTimer?.cancel();
     _motionIdleTimer?.cancel();
@@ -566,6 +689,10 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   }
 
   Future<void> _stopLiveBroadcast() async {
+    _liveRecordingTimer?.cancel();
+    _liveRecordingTimer = null;
+    await _finishLiveRecordingSegment();
+
     _signalPollTimer?.cancel();
     _signalPollTimer = null;
 
@@ -964,6 +1091,14 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     _loopTimer?.cancel();
     _motionIdleTimer?.cancel();
     _signalPollTimer?.cancel();
+    _liveRecordingTimer?.cancel();
+    _liveRecordingTimer = null;
+
+    try {
+      _liveMediaRecorder?.stop();
+    } catch (_) {}
+    _liveMediaRecorder = null;
+    _liveRecordingPath = null;
 
     try {
       _peerConnection?.close();
@@ -1065,7 +1200,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                           ),
                           SizedBox(height: 6),
                           Text(
-                            'Camera released to WebRTC stream.',
+                            'LIVE and recording use the same camera stream.',
                             style: TextStyle(color: Colors.white70),
                           ),
                         ],
@@ -1120,13 +1255,23 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
                     ElevatedButton.icon(
-                      onPressed: !cameraReady || _livePublishing
-                          ? null
-                          : _isRecording
-                              ? _stopAndSave
-                              : _motionSensorOn
-                                  ? _startMotionDetectionStream
-                                  : _startContinuousLoop,
+                      onPressed: _livePublishing
+                          ? (_localStream == null
+                              ? null
+                              : _isRecording
+                                  ? () async {
+                                      _liveRecordingTimer?.cancel();
+                                      _liveRecordingTimer = null;
+                                      await _finishLiveRecordingSegment();
+                                    }
+                                  : _startLiveRecordingSegment)
+                          : !cameraReady
+                              ? null
+                              : _isRecording
+                                  ? _stopAndSave
+                                  : _motionSensorOn
+                                      ? _startMotionDetectionStream
+                                      : _startContinuousLoop,
                       icon: Icon(
                         _isRecording ? Icons.stop : Icons.fiber_manual_record,
                         size: 18,
