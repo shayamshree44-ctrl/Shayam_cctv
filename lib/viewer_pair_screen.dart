@@ -641,9 +641,12 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       if (!_active || candidates == null) return;
 
       final pc = _peerConnection;
-      if (pc == null) return;
+      if (pc == null || !identical(pc, _peerConnection)) return;
 
       for (final entry in candidates.entries) {
+        // A previous polling request may finish after the session was reset.
+        // Never apply its ICE candidates to a newer peer connection.
+        if (!_active || !identical(pc, _peerConnection)) return;
         if (_seenCameraCandidates.contains(entry.key)) continue;
 
         if (entry.value is! Map) continue;
