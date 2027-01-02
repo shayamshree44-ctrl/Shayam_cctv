@@ -631,21 +631,22 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
   }
 
   Future<void> _readCameraCandidates(String sessionPath) async {
-    if (!_active || _peerConnection == null || !_remoteDescSet) return;
+    final pc = _peerConnection;
+    if (!_active || pc == null || !_remoteDescSet) return;
 
     try {
       final candidates = await FirebaseSignaling.getJson(
         '$sessionPath/cameraCandidates',
       ).timeout(const Duration(seconds: 10));
 
-      if (!_active || candidates == null) return;
-
-      final pc = _peerConnection;
-      if (pc == null || !identical(pc, _peerConnection)) return;
+      // The Firebase read is asynchronous: the peer connection may have
+      // changed while it was in flight. Keep candidates bound to the
+      // connection that requested them.
+      if (!_active || !identical(pc, _peerConnection) || candidates == null) {
+        return;
+      }
 
       for (final entry in candidates.entries) {
-        // A previous polling request may finish after the session was reset.
-        // Never apply its ICE candidates to a newer peer connection.
         if (!_active || !identical(pc, _peerConnection)) return;
         if (_seenCameraCandidates.contains(entry.key)) continue;
 
