@@ -623,7 +623,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       if (!_pushedViewerCandidates.add(key)) return;
 
       try {
-        await FirebaseSignaling.postJson(
+        final pushed = await FirebaseSignaling.postJson(
           '$sessionPath/viewerCandidates',
           {
             'sdpMid': sdpMid,
@@ -632,6 +632,11 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
             'senderUid': viewerUid,
           },
         );
+
+        // postJson reports Firebase/HTTP failures with null, not exceptions.
+        if (pushed == null) {
+          _pushedViewerCandidates.remove(key);
+        }
       } catch (_) {
         _pushedViewerCandidates.remove(key);
       }
