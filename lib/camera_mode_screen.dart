@@ -421,6 +421,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       if (!mounted) return;
       setState(() => _statusText = 'LIVE started. Waiting for viewer...');
 
+      final livePeerConnection = _peerConnection!;
       final Set<String> seenViewerCandidates = {};
       bool answerApplied = false;
       bool polling = false;
@@ -430,7 +431,13 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       _signalPollTimer = Timer.periodic(
         const Duration(seconds: 2),
         (_) async {
-          if (!_livePublishing || _peerConnection == null || polling) return;
+          if (!_livePublishing ||
+              !mounted ||
+              !identical(livePeerConnection, _peerConnection) ||
+              _sessionId.isEmpty ||
+              polling) {
+            return;
+          }
           polling = true;
 
           try {
@@ -439,15 +446,25 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
                 '$sessionPath/answer',
               );
 
+              // Ignore a response from an old session after LIVE is restarted.
+              if (!_livePublishing ||
+                  !mounted ||
+                  !identical(livePeerConnection, _peerConnection) ||
+                  _sessionId != sessionPath.split('/').last) {
+                return;
+              }
+
               if (answerMap != null && answerMap['sdp'] is String) {
-                await _peerConnection!.setRemoteDescription(
+                await livePeerConnection.setRemoteDescription(
                   RTCSessionDescription(
                     answerMap['sdp'] as String,
                     answerMap['type'] as String? ?? 'answer',
                   ),
                 );
                 answerApplied = true;
-                if (mounted) {
+                if (mounted &&
+                    _livePublishing &&
+                    identical(livePeerConnection, _peerConnection)) {
                   setState(() => _statusText = 'Viewer connected (LIVE).');
                 }
               }
@@ -457,24 +474,37 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               '$sessionPath/viewerCandidates',
             );
 
-            if (candidates != null && _peerConnection != null) {
-              for (final entry in candidates.entries) {
-                if (!seenViewerCandidates.add(entry.key)) continue;
-                if (entry.value is! Map) continue;
+            if (!_livePublishing ||
+                !mounted ||
+                !identical(livePeerConnection, _peerConnection) ||
+                _sessionId != sessionPath.split('/').last ||
+                candidates == null) {
+              return;
+            }
 
-                final candidateData =
-                    Map<String, dynamic>.from(entry.value as Map);
-                final candidateText = candidateData['candidate'] as String?;
-                if (candidateText == null || candidateText.isEmpty) continue;
-
-                await _peerConnection!.addCandidate(
-                  RTCIceCandidate(
-                    candidateText,
-                    candidateData['sdpMid'] as String?,
-                    (candidateData['sdpMLineIndex'] as num?)?.toInt() ?? 0,
-                  ),
-                );
+            for (final entry in candidates.entries) {
+              if (!_livePublishing ||
+                  !mounted ||
+                  !identical(livePeerConnection, _peerConnection) ||
+                  _sessionId != sessionPath.split('/').last) {
+                return;
               }
+              if (seenViewerCandidates.contains(entry.key)) continue;
+              if (entry.value is! Map) continue;
+
+              final candidateData =
+                  Map<String, dynamic>.from(entry.value as Map);
+              final candidateText = candidateData['candidate'] as String?;
+              if (candidateText == null || candidateText.isEmpty) continue;
+
+              await livePeerConnection.addCandidate(
+                RTCIceCandidate(
+                  candidateText,
+                  candidateData['sdpMid'] as String?,
+                  (candidateData['sdpMLineIndex'] as num?)?.toInt() ?? 0,
+                ),
+              );
+              seenViewerCandidates.add(entry.key);
             }
           } catch (_) {
           } finally {
