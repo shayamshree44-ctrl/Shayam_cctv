@@ -973,6 +973,9 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         await _saveCurrentClip(restartAfter: false);
         if (!mounted) return;
 
+        // Let CameraX finalize the video session before image streaming resumes.
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+
         setState(() {
           _isRecording = false;
           _statusText = 'Motion stopped. Clip saved. Waiting...';
@@ -993,6 +996,9 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     try {
       if (_isStreamingFrames) {
         await _stopMotionDetectionStream();
+        // CameraX needs a short hand-off period after image streaming ends
+        // before it can safely switch this camera to video recording.
+        await Future<void>.delayed(const Duration(milliseconds: 350));
       }
       if (!controller.value.isRecordingVideo) {
         await controller.startVideoRecording();
