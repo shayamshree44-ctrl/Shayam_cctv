@@ -1,3 +1,4 @@
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -8,41 +9,24 @@ import 'package:path_provider/path_provider.dart';
 
 const Map<String, dynamic> kFreeRtcConfig = {
   'iceServers': [
-    {
-      'urls': 'stun:stun.relay.metered.ca:80',
-    },
-    {
-      'urls': 'turn:global.relay.metered.ca:80',
-      'username': '331dbc23b832d51363778b02',
-      'credential': '+yUeLZnRENF2asqu',
-    },
-    {
-      'urls': 'turn:global.relay.metered.ca:80?transport=tcp',
-      'username': '331dbc23b832d51363778b02',
-      'credential': '+yUeLZnRENF2asqu',
-    },
-    {
-      'urls': 'turn:global.relay.metered.ca:443',
-      'username': '331dbc23b832d51363778b02',
-      'credential': '+yUeLZnRENF2asqu',
-    },
-    {
-      'urls': 'turns:global.relay.metered.ca:443?transport=tcp',
-      'username': '331dbc23b832d51363778b02',
-      'credential': '+yUeLZnRENF2asqu',
-    },
+    {'urls': 'stun:stun.l.google.com:19302'},
+    {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun2.l.google.com:19302'},
   ],
 };
 
+/// Main recording folder.
 Future<Directory> getShyamSaveDirectory() async {
   if (Platform.isAndroid) {
     final dir = Directory(
       '/storage/emulated/0/Movies/ShyamCCTV_Recordings',
     );
 
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
+    try {
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+    } catch (_) {}
 
     return dir;
   }
@@ -57,6 +41,55 @@ Future<Directory> getShyamSaveDirectory() async {
   }
 
   return dir;
+}
+
+/// Returns possible folders where recordings may exist.
+/// Playback checks these folders without assuming that
+/// Android public Movies access is always available.
+Future<List<Directory>> getShyamRecordingDirectories() async {
+  final directories = <Directory>[];
+
+  void addDirectory(Directory? dir) {
+    if (dir == null) return;
+
+    if (!directories.any((item) => item.path == dir.path)) {
+      directories.add(dir);
+    }
+  }
+
+  if (Platform.isAndroid) {
+    addDirectory(
+      Directory(
+        '/storage/emulated/0/Movies/ShyamCCTV_Recordings',
+      ),
+    );
+
+    try {
+      addDirectory(await getExternalStorageDirectory());
+    } catch (_) {}
+
+    try {
+      addDirectory(await getTemporaryDirectory());
+    } catch (_) {}
+
+    try {
+      addDirectory(await getApplicationDocumentsDirectory());
+    } catch (_) {}
+  } else {
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      addDirectory(
+        Directory('${documents.path}/ShyamCCTV_Recordings'),
+      );
+      addDirectory(documents);
+    } catch (_) {}
+
+    try {
+      addDirectory(await getTemporaryDirectory());
+    } catch (_) {}
+  }
+
+  return directories;
 }
 
 class FirebaseSignaling {
