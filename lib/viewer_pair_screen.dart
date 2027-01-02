@@ -514,12 +514,30 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
           ),
         );
 
-        if (!_active) return;
+        if (!_active ||
+            _activeToken != token ||
+            _sessionId != newSessionId ||
+            !identical(pc, _peerConnection)) {
+          return;
+        }
 
         _remoteDescSet = true;
 
         final answer = await pc.createAnswer();
+        if (!_active ||
+            _activeToken != token ||
+            _sessionId != newSessionId ||
+            !identical(pc, _peerConnection)) {
+          return;
+        }
+
         await pc.setLocalDescription(answer);
+        if (!_active ||
+            _activeToken != token ||
+            _sessionId != newSessionId ||
+            !identical(pc, _peerConnection)) {
+          return;
+        }
 
         final answerResult = await FirebaseSignaling.putJson(
           '$sessionPath/answer',
@@ -533,6 +551,13 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
 
         if (!answerResult) {
           throw Exception('WebRTC answer Firebase par save nahi hua');
+        }
+
+        if (!_active ||
+            _activeToken != token ||
+            _sessionId != newSessionId ||
+            !identical(pc, _peerConnection)) {
+          return;
         }
 
         _startCandidatePolling(sessionPath);
