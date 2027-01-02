@@ -460,7 +460,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       if (_sessionId != newSessionId) {
         await _resetConnection();
 
-        if (!_active) return;
+        if (!_active || _activeToken != token) return;
 
         _sessionId = newSessionId;
       }
@@ -472,7 +472,13 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
         '$sessionPath/offer',
       );
 
-      if (!_active) return;
+      // A new pairing/session may have replaced this request while the
+      // Firebase read was in flight. Never apply an old offer to a new PC.
+      if (!_active ||
+          _activeToken != token ||
+          _sessionId != newSessionId) {
+        return;
+      }
 
       if (offer == null || offer['sdp'] == null) {
         if (!_connected) {
@@ -487,11 +493,18 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
         await _createPeerConnection(
           sessionPath,
           viewerUid,
+          token,
+          newSessionId,
         );
       }
 
       final pc = _peerConnection;
-      if (pc == null || !_active) return;
+      if (pc == null ||
+          !_active ||
+          _activeToken != token ||
+          _sessionId != newSessionId) {
+        return;
+      }
 
       if (!_remoteDescSet) {
         await pc.setRemoteDescription(
@@ -539,10 +552,16 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     Future<void> _createPeerConnection(
     String sessionPath,
     String viewerUid,
+    String expectedToken,
+    String expectedSessionId,
   ) async {
     final pc = await createPeerConnection(kFreeRtcConfig);
 
-    if (!_active) {
+    // Creating the native peer connection is asynchronous. Pairing may have
+    // been stopped or switched to another session during that time.
+    if (!_active ||
+        _activeToken != expectedToken ||
+        _sessionId != expectedSessionId) {
       await pc.close();
       return;
     }
