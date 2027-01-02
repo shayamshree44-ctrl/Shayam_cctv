@@ -89,7 +89,7 @@ jobs:
                   raise SystemExit("AndroidManifest.xml has no application element")
               s = s.replace(
                   marker,
-                  '\\n'.join(permission_lines) + '\\n    ' + marker,
+                  '\n'.join(permission_lines) + '\n    ' + marker,
                   1,
               )
 
