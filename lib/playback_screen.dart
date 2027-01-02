@@ -15,6 +15,7 @@ class PlaybackListScreen extends StatefulWidget {
 
 class _PlaybackListScreenState extends State<PlaybackListScreen> {
   List<File> _videos = <File>[];
+  final Map<String, ({int size, DateTime modified})> _videoStats = {};
   bool _loading = true;
   String? _error;
   String _folderPath = '';
@@ -38,7 +39,7 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
       // blocks writing to the public Movies directory. Search every known
       // recording location instead of checking only the public folder.
       final directories = await getShyamRecordingDirectories();
-      final dated = <({File file, DateTime modified})>[];
+      final dated = <({File file, DateTime modified, int size})>[];
       final seenPaths = <String>{};
       final unreadableDirectories = <String>[];
 
@@ -56,7 +57,11 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
             try {
               final stat = await entity.stat();
               if (stat.size > 0) {
-                dated.add((file: entity, modified: stat.modified));
+                dated.add((
+                  file: entity,
+                  modified: stat.modified,
+                  size: stat.size,
+                ));
               }
             } catch (_) {}
           }
@@ -71,6 +76,16 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
 
       setState(() {
         _videos = dated.map((item) => item.file).toList();
+        _videoStats
+          ..clear()
+          ..addEntries(
+            dated.map(
+              (item) => MapEntry(
+                item.file.path,
+                (size: item.size, modified: item.modified),
+              ),
+            ),
+          );
         _folderPath = directories.map((dir) => dir.path).join('\n');
         _error = dated.isEmpty && directories.isNotEmpty &&
                 unreadableDirectories.length == directories.length
@@ -83,6 +98,7 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
 
       setState(() {
         _videos = <File>[];
+        _videoStats.clear();
         _folderPath = '';
         _error = error.toString();
         _loading = false;
@@ -198,7 +214,7 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
                               ? file.path
                               : file.uri.pathSegments.last;
 
-                          final stat = file.statSync();
+                          final stat = _videoStats[file.path];
 
                           return ListTile(
                             leading: const Icon(
@@ -211,7 +227,9 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
-                              '${_formatSize(stat.size)}  •  ${stat.modified}',
+                              stat == null
+                                  ? file.path
+                                  : '${_formatSize(stat.size)}  •  ${stat.modified}',
                             ),
                             onTap: () {
                               Navigator.push(
