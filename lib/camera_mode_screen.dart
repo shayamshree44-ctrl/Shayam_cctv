@@ -1091,6 +1091,35 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
       }
     });
   }
+  Future<void> _disposeLiveResources() async {
+    // Finish the MP4 before stopping the WebRTC tracks it is recording.
+    final recorder = _liveMediaRecorder;
+    final peerConnection = _peerConnection;
+    final stream = _localStream;
+
+    _liveMediaRecorder = null;
+    _liveRecordingPath = null;
+    _peerConnection = null;
+    _localStream = null;
+
+    try {
+      await recorder?.stop();
+    } catch (_) {}
+
+    try {
+      await peerConnection?.close();
+    } catch (_) {}
+
+    if (stream != null) {
+      try {
+        for (final track in stream.getTracks()) {
+          track.stop();
+        }
+        await stream.dispose();
+      } catch (_) {}
+    }
+  }
+
   @override
   void dispose() {
     _loopTimer?.cancel();
@@ -1099,20 +1128,8 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
     _liveRecordingTimer?.cancel();
     _liveRecordingTimer = null;
 
-    try {
-      _liveMediaRecorder?.stop();
-    } catch (_) {}
-    _liveMediaRecorder = null;
-    _liveRecordingPath = null;
-
-    try {
-      _peerConnection?.close();
-    } catch (_) {}
-
-    try {
-      _localStream?.getTracks().forEach((track) => track.stop());
-      _localStream?.dispose();
-    } catch (_) {}
+    // Do not stop camera tracks until MediaRecorder has finalized its file.
+    unawaited(_disposeLiveResources());
 
     final controller = _controller;
     if (controller != null) {
