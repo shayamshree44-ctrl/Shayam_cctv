@@ -34,46 +34,48 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
     });
 
     try {
-      final directory = await getShyamSaveDirectory();
-
-      if (!await directory.exists()) {
-        await directory.create(recursive: true);
-      }
-
-      final videos = <File>[];
-
-      await for (final entity in directory.list(followLinks: false)) {
-        if (entity is! File ||
-            !entity.path.toLowerCase().endsWith('.mp4')) {
-          continue;
-        }
-
-        try {
-          final stat = await entity.stat();
-          if (stat.size > 0) videos.add(entity);
-        } catch (_) {}
-      }
-
+      // Recordings can be left in the app's fallback folders when Android
+      // blocks writing to the public Movies directory. Search every known
+      // recording location instead of checking only the public folder.
+      final directories = await getShyamRecordingDirectories();
       final dated = <({File file, DateTime modified})>[];
+      final seenPaths = <String>{};
+      final unreadableDirectories = <String>[];
 
-      for (final file in videos) {
+      for (final directory in directories) {
         try {
-          dated.add((
-            file: file,
-            modified: (await file.stat()).modified,
-          ));
-        } catch (_) {}
+          if (!await directory.exists()) continue;
+
+          await for (final entity in directory.list(followLinks: false)) {
+            if (entity is! File ||
+                !entity.path.toLowerCase().endsWith('.mp4') ||
+                !seenPaths.add(entity.path)) {
+              continue;
+            }
+
+            try {
+              final stat = await entity.stat();
+              if (stat.size > 0) {
+                dated.add((file: entity, modified: stat.modified));
+              }
+            } catch (_) {}
+          }
+        } catch (_) {
+          unreadableDirectories.add(directory.path);
+        }
       }
 
-      dated.sort(
-        (a, b) => b.modified.compareTo(a.modified),
-      );
+      dated.sort((a, b) => b.modified.compareTo(a.modified));
 
       if (!mounted) return;
 
       setState(() {
         _videos = dated.map((item) => item.file).toList();
-        _folderPath = directory.path;
+        _folderPath = directories.map((dir) => dir.path).join('\n');
+        _error = dated.isEmpty && directories.isNotEmpty &&
+                unreadableDirectories.length == directories.length
+            ? 'Recording folders could not be read. Check app storage permission.'
+            : null;
         _loading = false;
       });
     } catch (error) {
