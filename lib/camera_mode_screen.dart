@@ -578,7 +578,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         path,
         videoTrack: videoTracks.first,
         audioChannel: audioTracks.isNotEmpty
-            ? RecorderAudioChannel.OUTPUT
+            ? RecorderAudioChannel.INPUT
             : null,
       );
 
@@ -691,6 +691,11 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
   Future<void> _stopLiveBroadcast() async {
     _liveRecordingTimer?.cancel();
     _liveRecordingTimer = null;
+    // If a segment is currently starting/stopping, let that operation finish
+    // before closing the camera stream underneath MediaRecorder.
+    while (_liveRecordingBusy) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     await _finishLiveRecordingSegment();
 
     _signalPollTimer?.cancel();
