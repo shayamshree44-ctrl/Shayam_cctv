@@ -36,8 +36,12 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
   bool _connecting = false;
   bool _remoteDescSet = false;
   bool _rendererReady = false;
+  bool _rendererInitialized = false;
+  bool _rendererDisposeStarted = false;
   bool _polling = false;
   bool _disposed = false;
+
+  Future<void>? _rendererInitFuture;
 
   Timer? _pollTimer;
   Timer? _candidateTimer;
@@ -54,7 +58,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scannerController = _newScannerController();
-    _initializeRenderer();
+    _rendererInitFuture = _initializeRenderer();
     _prepareScanner();
   }
 
@@ -69,7 +73,10 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
   Future<void> _initializeRenderer() async {
     try {
       await _remoteRenderer.initialize();
-      if (!_active) return;
+      _rendererInitialized = true;
+
+      if (!_active || _rendererDisposeStarted) return;
+
       setState(() => _rendererReady = true);
     } catch (e) {
       if (_active) {
@@ -218,6 +225,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       });
     });
   }
+
   Future<void> _requestPairing(String rawToken) async {
     final token = rawToken.trim().toLowerCase();
 
@@ -310,7 +318,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       if (!_active) return;
 
       if (!result) {
-        throw Exception('Pairing request fail hua. Firebase Rules check karein');
+        throw Exception(
+          'Pairing request fail hua. Firebase Rules check karein',
+        );
       }
 
       setState(() {
@@ -329,8 +339,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       });
     }
   }
-
-  void _startApprovalPolling(String token, String viewerUid) {
+    void _startApprovalPolling(String token, String viewerUid) {
     _pollTimer?.cancel();
 
     _pollTimer = Timer.periodic(
@@ -407,7 +416,11 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
 
     if (!_active) return;
 
-    _remoteRenderer.srcObject = null;
+    if (_rendererReady && !_rendererDisposeStarted) {
+      try {
+        _remoteRenderer.srcObject = null;
+      } catch (_) {}
+    }
 
     _pushedViewerCandidates.clear();
     _seenCameraCandidates.clear();
@@ -523,7 +536,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       _connecting = false;
     }
   }
-  Future<void> _createPeerConnection(
+    Future<void> _createPeerConnection(
     String sessionPath,
     String viewerUid,
   ) async {
@@ -537,9 +550,18 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     _peerConnection = pc;
 
     pc.onTrack = (RTCTrackEvent event) {
-      if (!_active || event.streams.isEmpty) return;
+      if (!_active ||
+          !_rendererReady ||
+          _rendererDisposeStarted ||
+          event.streams.isEmpty) {
+        return;
+      }
 
-      _remoteRenderer.srcObject = event.streams.first;
+      try {
+        _remoteRenderer.srcObject = event.streams.first;
+      } catch (_) {
+        return;
+      }
 
       setState(() {
         _connected = true;
@@ -550,7 +572,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     pc.onConnectionState = (RTCPeerConnectionState state) {
       if (!_active) return;
 
-      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+      if (state ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         setState(() {
           _connected = true;
           _status = 'LIVE CONNECTED';
@@ -689,8 +712,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       _retryScanner();
     }
   }
-
-  @override
+    @override
   void dispose() {
     _disposed = true;
 
@@ -704,15 +726,50 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     final controller = _scannerController;
     _scannerController = null;
 
-    controller?.dispose();
+    if (controller != null) {
+      controller.stop().catchError((_) {});
+      controller.dispose();
+    }
 
-    _peerConnection?.close();
+    final peerConnection = _peerConnection;
+    _peerConnection = null;
 
-    _remoteRenderer.srcObject = null;
-    _remoteRenderer.dispose();
+    if (peerConnection != null) {
+      peerConnection.onTrack = null;
+      peerConnection.onIceCandidate = null;
+      peerConnection.onConnectionState = null;
+    }
+
+    _disposeRendererSafely(peerConnection);
 
     super.dispose();
   }
+
+  Future<void> _disposeRendererSafely(
+    RTCPeerConnection? peerConnection,
+  ) async {
+    if (_rendererDisposeStarted) return;
+    _rendererDisposeStarted = true;
+
+    try {
+      await peerConnection?.close();
+    } catch (_) {}
+
+    try {
+      await _rendererInitFuture;
+    } catch (_) {}
+
+    if (!_rendererInitialized) return;
+
+    try {
+      _remoteRenderer.srcObject = null;
+    } catch (_) {}
+
+    try {
+      await _remoteRenderer.dispose();
+    } catch (_) {}
+  }
+
   Widget _buildScannerArea() {
     if (_connected && _rendererReady) {
       return RTCVideoView(
@@ -885,3 +942,4 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     );
   }
 }
+  
