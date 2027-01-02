@@ -1,7 +1,9 @@
-
+import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+
 import 'firebase_signaling.dart';
 
 class PlaybackListScreen extends StatefulWidget {
@@ -12,9 +14,10 @@ class PlaybackListScreen extends StatefulWidget {
 }
 
 class _PlaybackListScreenState extends State<PlaybackListScreen> {
-  List<File> _videos = [];
+  List<File> _videos = <File>[];
   bool _loading = true;
-  String? _loadError;
+  String? _error;
+  String _folderPath = '';
 
   @override
   void initState() {
@@ -23,53 +26,74 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
   }
 
   Future<void> _loadVideos() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _loadError = null;
-      });
-    }
+    if (!mounted) return;
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
     try {
-      final directories = await getShyamRecordingDirectories();
-      final Map<String, File> found = {};
+      final directory = await getShyamSaveDirectory();
 
-      for (final dir in directories) {
-        if (!await dir.exists()) continue;
-
-        await for (final entity in dir.list()) {
-          if (entity is! File) continue;
-          if (!entity.path.toLowerCase().endsWith('.mp4')) continue;
-
-          try {
-            if (await entity.length() > 0) {
-              found[entity.path] = entity;
-            }
-          } catch (_) {}
-        }
+      if (!await directory.exists()) {
+        await directory.create(recursive: true);
       }
 
-      final videos = found.values.toList();
+      final videos = <File>[];
 
-      videos.sort((a, b) {
-        return b.lastModifiedSync().compareTo(a.lastModifiedSync());
-      });
+      await for (final entity in directory.list(followLinks: false)) {
+        if (entity is! File ||
+            !entity.path.toLowerCase().endsWith('.mp4')) {
+          continue;
+        }
+
+        try {
+          final stat = await entity.stat();
+          if (stat.size > 0) videos.add(entity);
+        } catch (_) {}
+      }
+
+      final dated = <({File file, DateTime modified})>[];
+
+      for (final file in videos) {
+        try {
+          dated.add((
+            file: file,
+            modified: (await file.stat()).modified,
+          ));
+        } catch (_) {}
+      }
+
+      dated.sort(
+        (a, b) => b.modified.compareTo(a.modified),
+      );
 
       if (!mounted) return;
 
       setState(() {
-        _videos = videos;
+        _videos = dated.map((item) => item.file).toList();
+        _folderPath = directory.path;
         _loading = false;
       });
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
 
       setState(() {
-        _videos = [];
+        _videos = <File>[];
+        _folderPath = '';
+        _error = error.toString();
         _loading = false;
-        _loadError = e.toString();
       });
     }
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   @override
@@ -79,58 +103,128 @@ class _PlaybackListScreenState extends State<PlaybackListScreen> {
         title: const Text('Playback Recordings'),
         actions: [
           IconButton(
+            tooltip: 'Refresh recordings',
+            onPressed: _loading ? null : _loadVideos,
             icon: const Icon(Icons.refresh),
-            onPressed: _loadVideos,
           ),
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _videos.isEmpty
+          ? const Center(
+              child: CircularProgressIndicator(),
+            )
+          : _error != null
               ? Center(
                   child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _loadError == null
-                          ? 'No recordings found. Record a clip, press Stop & Save, then tap Refresh.'
-                          : 'Could not read recordings: $_loadError',
-                      textAlign: TextAlign.center,
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.folder_off, size: 48),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Recording folder open nahi ho paya.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 8),
+                        SelectableText(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton.icon(
+                          onPressed: _loadVideos,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Try again'),
+                        ),
+                      ],
                     ),
                   ),
                 )
-              : ListView.builder(
-                  itemCount: _videos.length,
-                  itemBuilder: (context, index) {
-                    final file = _videos[index];
-                    final name = file.uri.pathSegments.last;
-
-                    final sizeMb =
-                        (file.lengthSync() / (1024 * 1024))
-                            .toStringAsFixed(1);
-
-                    return ListTile(
-                      leading: const Icon(
-                        Icons.play_circle_fill,
-                        color: Colors.amber,
+              : _videos.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.video_library_outlined,
+                              size: 52,
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Abhi koi saved recording nahi mili.',
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Recording stop/save hone ke baad Refresh dabayein.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white70,
+                              ),
+                            ),
+                            if (_folderPath.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              SelectableText(
+                                _folderPath,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed: _loadVideos,
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Refresh'),
+                            ),
+                          ],
+                        ),
                       ),
-                      title: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    )
+                  : RefreshIndicator(
+                      onRefresh: _loadVideos,
+                      child: ListView.builder(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        itemCount: _videos.length,
+                        itemBuilder: (context, index) {
+                          final file = _videos[index];
+
+                          final name = file.uri.pathSegments.isEmpty
+                              ? file.path
+                              : file.uri.pathSegments.last;
+
+                          final stat = file.statSync();
+
+                          return ListTile(
+                            leading: const Icon(
+                              Icons.play_circle_fill,
+                              color: Colors.amber,
+                            ),
+                            title: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              '${_formatSize(stat.size)}  •  ${stat.modified}',
+                            ),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => VideoPlayerScreen(
+                                    file: file,
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
                       ),
-                      subtitle: Text('$sizeMb MB'),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                VideoPlayerScreen(file: file),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
+                    ),
     );
   }
 }
@@ -149,18 +243,20 @@ class VideoPlayerScreen extends StatefulWidget {
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   late final VideoPlayerController _controller;
+
   bool _ready = false;
+  bool _failed = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _initializeVideo();
+
+    _controller = VideoPlayerController.file(widget.file);
+    _initializePlayer();
   }
 
-  Future<void> _initializeVideo() async {
-    _controller = VideoPlayerController.file(widget.file);
-
+  Future<void> _initializePlayer() async {
     try {
       await _controller.initialize();
 
@@ -171,18 +267,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       });
 
       await _controller.play();
-    } catch (e) {
+    } catch (error) {
       if (!mounted) return;
 
       setState(() {
-        _error = e.toString();
+        _failed = true;
+        _error = error.toString();
       });
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    unawaited(
+      _controller.dispose().catchError((_) {}),
+    );
+
     super.dispose();
   }
 
@@ -190,33 +290,42 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.file.uri.pathSegments.last),
+        title: Text(
+          widget.file.uri.pathSegments.isEmpty
+              ? 'Recording'
+              : widget.file.uri.pathSegments.last,
+        ),
       ),
       body: Center(
-        child: _error != null
+        child: _failed
             ? Padding(
                 padding: const EdgeInsets.all(20),
                 child: Text(
-                  'Video open error: $_error',
+                  'Video play nahi ho paya.\n$_error',
                   textAlign: TextAlign.center,
                 ),
               )
-            : _ready
-                ? AspectRatio(
-                    aspectRatio: _controller.value.aspectRatio,
+            : !_ready
+                ? const CircularProgressIndicator()
+                : AspectRatio(
+                    aspectRatio: _controller.value.aspectRatio > 0
+                        ? _controller.value.aspectRatio
+                        : 16 / 9,
                     child: VideoPlayer(_controller),
-                  )
-                : const CircularProgressIndicator(),
+                  ),
       ),
       floatingActionButton: _ready
           ? FloatingActionButton(
-              onPressed: () {
+              onPressed: () async {
                 if (_controller.value.isPlaying) {
-                  _controller.pause();
+                  await _controller.pause();
                 } else {
-                  _controller.play();
+                  await _controller.play();
                 }
-                setState(() {});
+
+                if (mounted) {
+                  setState(() {});
+                }
               },
               child: Icon(
                 _controller.value.isPlaying
