@@ -15,8 +15,7 @@ class ViewerPairScreen extends StatefulWidget {
   State<ViewerPairScreen> createState() => _ViewerPairScreenState();
 }
 
-class _ViewerPairScreenState extends State<ViewerPairScreen>
-    with WidgetsBindingObserver {
+class _ViewerPairScreenState extends State<ViewerPairScreen> {
   final TextEditingController _tokenController = TextEditingController();
   final RTCVideoRenderer _remoteRenderer = RTCVideoRenderer();
 
@@ -56,7 +55,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _scannerController = _newScannerController();
     _rendererInitFuture = _initializeRenderer();
     _prepareScanner();
@@ -214,7 +212,6 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
   void _onScannerError(
     BuildContext context,
     MobileScannerException error,
-    Widget? child,
   ) {
     if (!_active) return;
 
@@ -224,7 +221,7 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
       setState(() {
         _scannerFailed = true;
         _status =
-            'QR Scanner error (${error.errorCode.name}). Retry karein.';
+            'QR Scanner error: ${error.toString()}';
       });
     });
   }
@@ -755,24 +752,9 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     await _retryScanner();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_active) return;
-
-    if (state == AppLifecycleState.paused) {
-      _scannerController?.stop();
-    } else if (state == AppLifecycleState.resumed &&
-        !_connected &&
-        !_busy &&
-        _activeToken == null) {
-      _retryScanner();
-    }
-  }
     @override
   void dispose() {
     _disposed = true;
-
-    WidgetsBinding.instance.removeObserver(this);
 
     _pollTimer?.cancel();
     _candidateTimer?.cancel();
@@ -879,8 +861,8 @@ class _ViewerPairScreenState extends State<ViewerPairScreen>
     return MobileScanner(
       controller: controller,
       onDetect: _onBarcodeDetect,
-      errorBuilder: (context, error, child) {
-        _onScannerError(context, error, child);
+      errorBuilder: (context, error) {
+        _onScannerError(context, error);
         return Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
