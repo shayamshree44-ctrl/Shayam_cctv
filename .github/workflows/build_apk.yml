@@ -205,8 +205,8 @@ jobs:
           done
 
           if [ "$MISSING" -ne 0 ]; then
-            echo "ERROR: One or more release signing secrets are missing."
-            exit 1
+            echo "::warning::Release signing secrets are incomplete; keeping Flutter's build output so the APK artifact can still be tested. This APK may not update an already-installed differently-signed build."
+            exit 0
           fi
 
           APK="build/app/outputs/flutter-apk/app-release.apk"
