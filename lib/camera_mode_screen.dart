@@ -342,8 +342,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
 
       setState(() => _statusText = 'Starting WebRTC camera...');
 
+      // Do not let a denied microphone permission block video-only LIVE.
+      final microphoneAllowed =
+          await Permission.microphone.isGranted;
+
       _localStream = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
+        'audio': microphoneAllowed,
         'video': {
           'facingMode': 'environment',
           'width': {'ideal': 640},
@@ -393,7 +397,7 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         final key = '$sdpMid:$sdpMLineIndex:${candidate.candidate}';
 
         if (_pushedCameraCandidates.add(key)) {
-          await FirebaseSignaling.postJson(
+          final pushed = await FirebaseSignaling.postJson(
             '$sessionPath/cameraCandidates',
             {
               'sdpMid': sdpMid,
@@ -402,6 +406,12 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
               'senderUid': uid,
             },
           );
+
+          // postJson returns null on an HTTP/Firebase failure; allow the
+          // candidate to be retried instead of marking it as delivered.
+          if (pushed == null) {
+            _pushedCameraCandidates.remove(key);
+          }
         }
       };
 
