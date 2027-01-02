@@ -368,10 +368,14 @@ class _CameraModeScreenState extends State<CameraModeScreen> {
         throw Exception('Could not create WebRTC session in Firebase.');
       }
 
-      await FirebaseSignaling.putJson(
+      final currentSessionPublished = await FirebaseSignaling.putJson(
         'webrtcSessions/$_inviteToken/currentSessionId',
         _sessionId,
       );
+
+      if (!currentSessionPublished) {
+        throw Exception('Could not publish current LIVE session to Firebase.');
+      }
 
       _peerConnection = await createPeerConnection(kFreeRtcConfig);
 
